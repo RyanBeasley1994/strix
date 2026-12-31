@@ -9,6 +9,7 @@ import {
   type ScanRun,
 } from "@/data/serverSource";
 import { useData } from "./useData";
+import { AccountsField, accountsPayload, type TestAccount } from "./AccountsField";
 import {
   Button,
   Checkbox,
@@ -264,6 +265,7 @@ function StartModal({
   const [mode, setMode] = useState(service.scan?.mode ?? "standard");
   const [owner, setOwner] = useState(false);
   const [authorized, setAuthorized] = useState(false);
+  const [accounts, setAccounts] = useState<TestAccount[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -278,6 +280,7 @@ function StartModal({
       mode,
       confirmedOwner: owner,
       confirmedAuthorized: service.requiresAuth ? authorized : undefined,
+      accounts: accountsPayload(accounts),
     });
     setBusy(false);
     if (res.ok) onStarted();
@@ -309,6 +312,7 @@ function StartModal({
         {service.setup && (
           <p className="rounded-lg border border-line bg-raised/40 p-3 text-xs text-muted">{service.setup}</p>
         )}
+        {kind === "url" && <AccountsField accounts={accounts} onChange={setAccounts} />}
         <Checkbox checked={owner} onChange={setOwner}>
           I confirm this target belongs to the client, and testing it is in scope.
         </Checkbox>

@@ -1042,6 +1042,7 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                     minutes=body.get("minutes"),
                     confirmed_owner=body.get("confirmedOwner") is True,
                     confirmed_authorized=body.get("confirmedAuthorized") is True,
+                    accounts=body.get("accounts"),
                 )
             elif len(action) == 3 and action[0] == "services" and action[2] == "artifacts":
                 self._handle_artifact_upload(data_root, engagement, action[1], body)
@@ -1324,6 +1325,7 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 confirmed_owner=body.get("confirmedOwner") is True,
                 client_id=(str(body["clientId"]) if body.get("clientId") else None),
                 engagement=engagement,
+                accounts=body.get("accounts"),
             )
             if engagement is not None:
                 scan = engagement["scanRuns"][-1]

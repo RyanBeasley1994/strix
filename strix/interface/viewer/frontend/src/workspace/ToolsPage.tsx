@@ -9,6 +9,7 @@ import {
   type ToolSpec,
 } from "@/data/serverSource";
 import { useData } from "./useData";
+import { AccountsField, accountsPayload, type TestAccount } from "./AccountsField";
 import {
   Button,
   Checkbox,
@@ -118,6 +119,7 @@ function AgentRunner({
   const [instruction, setInstruction] = useState("");
   const [mode, setMode] = useState("standard");
   const [owner, setOwner] = useState(false);
+  const [accounts, setAccounts] = useState<TestAccount[]>([]);
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [queued, setQueued] = useState<string | null>(null);
@@ -137,6 +139,7 @@ function AgentRunner({
       instruction: instruction.trim(),
       mode,
       confirmedOwner: owner,
+      accounts: accountsPayload(accounts),
     });
     setBusy(false);
     if (!res.ok) {
@@ -191,6 +194,7 @@ function AgentRunner({
             ))}
           </Select>
         </Field>
+        {kind === "url" && <AccountsField accounts={accounts} onChange={setAccounts} />}
         <Checkbox checked={owner} onChange={setOwner}>
           I confirm this target is in scope for this client and I&rsquo;m authorised to test it.
         </Checkbox>

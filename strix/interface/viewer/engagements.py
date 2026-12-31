@@ -363,6 +363,66 @@ def uses_uploaded_artifacts(svc: catalog.Service) -> bool:
     return bool(svc.collect) and svc.scan is not None and svc.scan.target_kind == "code"
 
 
+def auth_instruction(accounts: Any) -> str:
+    """An instruction block that hands the agent test accounts for authenticated
+    and access-control testing. Returns '' when no usable account is given.
+
+    Credentials ride in the job's instruction (which only the agent reads); they
+    are never stored in the scan metadata, the audit log or the report.
+    """
+    if not isinstance(accounts, list):
+        return ""
+    rendered: list[str] = []
+    for acc in accounts:
+        if not isinstance(acc, dict):
+            continue
+        label = str(acc.get("label") or "").strip() or chr(ord("A") + len(rendered))
+        token = str(acc.get("sessionToken") or "").strip()
+        username = str(acc.get("username") or "").strip()
+        secret = str(acc.get("secret") or "").strip()
+        login_url = str(acc.get("loginUrl") or "").strip()
+        notes = str(acc.get("notes") or "").strip()
+        if not (token or username or secret or notes):
+            continue
+        parts = [f'Account "{label}"']
+        if notes:
+            parts.append(f"role: {notes}")
+        if token:
+            # Preferred path: the operator logged in outside the model and gave a
+            # live session. Use it directly; the password is intentionally absent.
+            parts.append(
+                "use this session directly, do not log in -- send it as the "
+                f"session cookie or Authorization header: {token}"
+            )
+            if login_url:
+                parts.append(f"re-login at {login_url} only if the session expires")
+        elif username or secret:
+            if login_url:
+                parts.append(f"log in at {login_url}")
+            if username:
+                parts.append(f"username: {username}")
+            if secret:
+                parts.append(f"secret: {secret}")
+        rendered.append("- " + "; ".join(parts) + ".")
+    if not rendered:
+        return ""
+    header = (
+        "Authenticated testing. You have test accounts for this target, with the "
+        "client's authorisation. Use each and test the authenticated surface. Spend "
+        "real effort on ACCESS CONTROL between accounts: while acting as one, try to "
+        "read or change another account's data (swap IDs in URLs, parameters and API "
+        "calls), and try to reach admin-only functions as an ordinary user. Check "
+        "that logout truly ends the session. Report every case that works, with the "
+        "exact request and the data it exposed."
+    )
+    footer = (
+        "Never reproduce these credentials or session tokens anywhere in your output "
+        "-- findings, evidence, logs or the report. Refer to each account only by its "
+        "label."
+    )
+    return header + "\n\n" + "\n".join(rendered) + "\n\n" + footer
+
+
 def start_service(
     data_root: Path,
     engagement: dict[str, Any],
@@ -374,6 +434,7 @@ def start_service(
     minutes: Any = None,
     confirmed_owner: bool = False,
     confirmed_authorized: bool = False,
+    accounts: Any = None,
     retest: bool = False,
 ) -> dict[str, Any]:
     """Launch a scan for one service in an engagement and record it.
@@ -415,6 +476,9 @@ def start_service(
     tool_section = tools_runner.agent_instruction_section(service_key)
     if tool_section:
         instruction = f"{instruction}\n\n{tool_section}"
+    auth_section = auth_instruction(accounts)
+    if auth_section:
+        instruction = f"{instruction}\n\n{auth_section}"
     job = build_job(
         target_kind=svc.scan.target_kind,
         target_value=target_value,
@@ -591,6 +655,7 @@ def start_adhoc_scan(
     confirmed_owner: bool = False,
     client_id: str | None = None,
     engagement: dict[str, Any] | None = None,
+    accounts: Any = None,
 ) -> dict[str, Any]:
     """Launch a free-form "Ask" scan, optionally inside a pentest or for a client.
 
@@ -615,11 +680,15 @@ def start_adhoc_scan(
         if clients.get_client(data_root, client_id) is None:
             raise ValueError("unknown client")
         roe = clients.agreement_snapshot(data_root, client_id)
+    # Credentials go only to the agent's copy of the instruction, never the
+    # stored/shown instruction below.
+    auth_section = auth_instruction(accounts)
+    job_instruction = f"{instruction}\n\n{auth_section}" if auth_section else instruction
     job = build_job(
         target_kind=target_kind,
         target_value=target_value,
         mode=mode,
-        instruction=instruction,
+        instruction=job_instruction,
         budget=budget,
         minutes=minutes,
         confirmed_owner=confirmed_owner,
