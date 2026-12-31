@@ -639,7 +639,7 @@ def test_report_send_rejects_live_run(tmp_path: Path, monkeypatch: pytest.Monkey
         httpd.server_close()
 
 
-def test_historical_run_data_requires_verification(
+def test_historical_run_data_needs_the_session_but_not_verification(
     tmp_path: Path, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     launched = _make_run(tmp_path, "launched", status="completed", end_time="2026-01-01T00:00:00Z")
@@ -661,12 +661,8 @@ def test_historical_run_data_requires_verification(
         verified["value"] = True
         assert _get_status(f"{url}/api/run?run=other") == 403
 
-        # With the cookie but not verified, the history gate returns 401.
+        # Fork: a past run is a local file, so the session is enough. Verification is not required.
         verified["value"] = False
-        assert _get_status(f"{url}/api/run?run=other", cookie=cookie) == 401
-
-        # With both the cookie and verification, the historical run resolves.
-        verified["value"] = True
         assert _get_status(f"{url}/api/run?run=other", cookie=cookie) == 200
     finally:
         httpd.shutdown()
