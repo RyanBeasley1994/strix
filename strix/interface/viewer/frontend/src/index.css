@@ -12,10 +12,26 @@
   --font-mono: var(--font-geist-mono);
 }
 
+/* Charcoal ladder: each step up is one notch lighter. Mint marks interactive elements. */
+@theme {
+  --color-canvas: #101113;
+  --color-rail: #141518;
+  --color-panel: #1a1c20;
+  --color-raised: #22252a;
+  --color-line: #2a2d33;
+  --color-line-strong: #3a3e46;
+  --color-ink: #eef0f3;
+  --color-muted: #a0a6b0;
+  --color-faint: #939ba8;
+  --color-act: #56dfbc;
+  --color-act-hover: #87efd4;
+  --color-act-ink: #70e3c7;
+}
+
 html,
 body {
-  background: #000000;
-  color: #ffffff;
+  background: var(--color-canvas);
+  color: var(--color-ink);
   font-family: var(--font-geist-sans);
 }
 
@@ -323,4 +339,43 @@ body {
   background: #1a1a1a;
   color: #ccc;
   font-weight: 600;
+}
+
+/* Native dialog used by the workspace modals. */
+.ws-modal {
+  margin: auto;
+  color: var(--color-ink);
+}
+.ws-modal::backdrop {
+  background: rgba(6, 7, 9, 0.72);
+}
+.ws-modal[open] {
+  animation: fade-in 150ms ease-out;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 1ms !important;
+    animation-delay: 0ms !important;
+    transition-duration: 1ms !important;
+  }
+}
+
+html:has(.ws-modal[open]) {
+  overflow: hidden;
+}
+.ws-modal {
+  overflow-wrap: anywhere;
+}
+.ws-modal::backdrop {
+  backdrop-filter: blur(4px);
+}
+@media (width < 640px) {
+  .ws-modal > div > header,
+  .ws-modal > div > div,
+  .ws-modal > div > footer {
+    padding-inline: 1rem;
+  }
 }

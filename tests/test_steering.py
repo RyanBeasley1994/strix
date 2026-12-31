@@ -76,3 +76,11 @@ def test_bad_resume_options_are_dropped_not_trusted(tmp_path):
     assert cleaned == {}
     assert steering.clean_resume_options({"budget": True, "minutes": "60"}) == {}
     assert steering.clean_resume_options(None) == {}
+
+
+def test_a_resume_request_carries_aggressive_only_when_it_is_really_a_bool(tmp_path):
+    steering.request_resume(tmp_path, "go deeper", {"aggressive": True})
+    saved = json.loads(steering.resume_request_path(tmp_path).read_text())
+    assert saved["aggressive"] is True
+    assert steering.clean_resume_options({"aggressive": "yes"}) == {}
+    assert steering.clean_resume_options({"aggressive": False}) == {"aggressive": False}

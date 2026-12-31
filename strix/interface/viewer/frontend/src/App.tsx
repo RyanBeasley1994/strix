@@ -6,10 +6,6 @@ import {
   Bot,
   Mail,
   ChevronDown,
-  Radar,
-  Rocket,
-  ArrowUpRight,
-  Building2,
   History,
 } from "lucide-react";
 import type { Vulnerability, VulnerabilitySeverity } from "@/types/issues";
@@ -28,6 +24,7 @@ import { DeeperCard } from "@/components/DeeperCard";
 import {
   fetchAll,
   fetchAuthStatus,
+  fetchBranding,
   fetchCapabilities,
   fetchRunSummary,
   fetchRuns,
@@ -39,7 +36,7 @@ import {
   type LoadedRun,
   type RunsPayload,
 } from "@/data/serverSource";
-import { SIGNUP_URL, DEMO_URL, ctaUrl, trackCta } from "@/lib/cta";
+import { track } from "@/lib/cta";
 import { runTitle } from "@/lib/target-utils";
 import Sidebar from "@/components/Sidebar";
 import PastRunsView from "@/components/PastRunsView";
@@ -47,12 +44,28 @@ import EmailReportView from "@/components/EmailReportView";
 import { RunDetails } from "@/components/RunDetails";
 import { TrustToast } from "@/components/TrustToast";
 import FeedbackView from "@/components/FeedbackView";
-import { ProInlineCta } from "@/components/ProCta";
+import { Workspace } from "@/workspace/Workspace";
+import { AskStrixView } from "@/components/workflow/AskStrixView";
+import { SettingsView } from "@/components/workflow/SettingsView";
+import { RunNameContext } from "@/lib/run-context";
 
-export type View = "overview" | "issues" | "agents" | "history" | "email" | "feedback";
+export type View =
+  | "overview"
+  | "issues"
+  | "agents"
+  | "history"
+  | "email"
+  | "feedback"
+  | "clients"
+  | "ask"
+  | "settings";
 
 const TRUST_BANNER =
-  "Your findings stay on your machine. They're rendered here locally in your browser and never uploaded or stored by Strix.";
+  "Your findings stay on your machine. They're rendered here locally in your browser and never uploaded or stored by this dashboard.";
+
+// Neutral fallback shown until branding settings load (and when the brand name
+// is left unset). The product no longer hardcodes a name of its own.
+const DEFAULT_BRAND = "Security Dashboard";
 
 const SEVERITY_ORDER: VulnerabilitySeverity[] = ["critical", "high", "medium", "low"];
 const POLL_MS = 500;
@@ -63,7 +76,12 @@ export default function App() {
   const [run, setRun] = useState<LoadedRun | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [view, setView] = useState<View>("overview");
+  // A `?run=` link (opened from a client dashboard's scan-run list) lands on
+  // that run's own Overview; a plain open with no run requested lands on
+  // Clients, now the primary entry point.
+  // Clients is always home. A run's own dashboard shows only when the user
+  // opens that run, never as the landing screen.
+  const [view, setView] = useState<View>("clients");
   const [auth, setAuth] = useState<AuthStatus | null>(null);
   const [runs, setRuns] = useState<RunsPayload | null>(null);
   const [emailPurpose, setEmailPurpose] = useState<"report" | "verify">("report");
@@ -71,6 +89,22 @@ export default function App() {
   // Whether this viewer can steer a live scan (true only inside the in-TUI
   // launcher that shares the running scan's coordinator + event loop).
   const [canSteer, setCanSteer] = useState(false);
+  // Brand name + logo come from branding settings so the product carries
+  // whatever name the operator sets (they resell this), defaulting to a
+  // neutral label. `brandHasLogo` decides whether to show the uploaded mark.
+  const [brandName, setBrandName] = useState(DEFAULT_BRAND);
+  const [brandHasLogo, setBrandHasLogo] = useState(false);
+
+  useEffect(() => {
+    fetchBranding()
+      .then((b) => {
+        const name = b.brandName.trim() || DEFAULT_BRAND;
+        setBrandName(name);
+        setBrandHasLogo(b.hasLogo);
+        document.title = name;
+      })
+      .catch(() => undefined);
+  }, []);
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -214,6 +248,11 @@ export default function App() {
 
   useEffect(() => {
     if (initialViewAppliedRef.current || !run) return;
+    // Never yank the user out of the client-first workspace. A launched run
+    // loads in the background on the preview and the in-TUI viewer; it must not
+    // steal the landing. The run's own default applies only once they have
+    // actually opened a run (view is already a run view).
+    if (view === "clients" || view === "ask" || view === "settings") return;
     if (run.finished) {
       initialViewAppliedRef.current = true;
       setView("overview");
@@ -223,7 +262,7 @@ export default function App() {
       initialViewAppliedRef.current = true;
       setView("agents");
     }
-  }, [run, agentCount]);
+  }, [run, agentCount, view]);
 
   // User-initiated navigation: mark the default guard applied so the per-run
   // default effect never yanks the user off the view they chose.
@@ -242,7 +281,7 @@ export default function App() {
   }, []);
 
   const goEmail = useCallback((skipDisclosure: boolean, surface: string) => {
-    trackCta("email_report", surface);
+    track("cta_clicked", { cta: "email_report", surface });
     setEmailPurpose("report");
     setEmailSkipDisclosure(skipDisclosure);
     userSetView("email");
@@ -258,10 +297,15 @@ export default function App() {
     userSetView("history");
   }, [refreshRuns, userSetView]);
 
-  const onPastRunsVerified = useCallback(async () => {
-    await refreshAuth();
-    await refreshRuns();
-  }, [refreshAuth, refreshRuns]);
+  // The service-workflow views (Clients, Ask Strix) link into a run the same way
+  // the Past-runs switcher does: select it and land on its overview.
+  const openRunFromWorkflow = useCallback(
+    (name: string) => {
+      selectRun(name);
+      userSetView("overview");
+    },
+    [selectRun, userSetView]
+  );
 
   const onForget = useCallback(async () => {
     await forgetAuth();
@@ -269,29 +313,38 @@ export default function App() {
     await refreshRuns();
   }, [refreshAuth, refreshRuns]);
 
+  // The client-facing workspace owns its whole surface with a single sidebar,
+  // so it renders instead of (not inside) the legacy run-viewer shell.
+  if (view === "clients" || view === "ask" || view === "settings") {
+    return (
+      <Workspace
+        view={view}
+        onNav={userSetView}
+        brandName={brandName}
+        brandHasLogo={brandHasLogo}
+        email={auth?.email ?? null}
+        onForget={() => void onForget()}
+        onOpenRun={openRunFromWorkflow}
+      />
+    );
+  }
+
   return (
+    <RunNameContext.Provider value={activeRun}>
     <ActionApprovalsProvider key={activeRun ?? "current"} runName={activeRun} enabled={!!run && !run.finished} transcript={run?.transcript}>
     <div className="min-h-screen bg-black text-white flex">
       <Sidebar
+        brandName={brandName}
         view={view}
         onSelectView={(v) => {
           // Clicking a sidebar view always lands on that section's top level,
           // so leaving a specific issue's detail view and clicking "Issues"
           // returns to the full findings list.
           setSelectedId(null);
-          if (v === "history") openHistory();
-          else userSetView(v);
+          userSetView(v);
         }}
-        issuesCount={run?.vulnerabilities.length ?? 0}
-        agentCount={agentCount}
-        mcpConnections={mcpConnections}
-        mcpInUse={mcpInUse}
-        runCount={runs?.count ?? 0}
-        finished={run?.finished ?? false}
         verified={verified}
         email={auth?.email ?? null}
-        onOpenEmail={openEmail}
-        onOpenHistory={openHistory}
         onForget={() => void onForget()}
       />
 
@@ -299,20 +352,17 @@ export default function App() {
         {/* Top bar */}
         <div className="border-b border-[#222]">
           <div className="max-w-[88rem] mx-auto px-3 sm:px-6 py-4 flex items-center gap-1.5">
-            <a
-              href={ctaUrl("https://app.strix.ai", "logo")}
-              target="_blank"
-              rel="noopener noreferrer"
-              onClick={() => trackCta("logo", "topbar")}
-              className="flex items-center gap-1.5 opacity-90 transition-opacity hover:opacity-100 lg:hidden"
-              title="Open Strix Cloud"
-            >
-              <img src="./logo.png" alt="Strix" className="w-10 h-8 object-cover" />
-              <div className="text-base text-white font-medium tracking-tight">Strix</div>
-            </a>
+            <div className="flex items-center gap-1.5 opacity-90 lg:hidden">
+              <img
+                src={brandHasLogo ? "/api/settings/logo" : "./logo.png"}
+                alt={brandName}
+                className="w-10 h-8 object-cover"
+              />
+              <div className="text-base text-white font-medium tracking-tight">{brandName}</div>
+            </div>
             {run && <LiveIndicator finished={run.finished} />}
             <div className="ml-auto flex items-center gap-3">
-              {verified && runs && !runs.locked && runs.runs.length > 0 && (
+              {runs && runs.runs.length > 0 && (
                 <RunSwitcher
                   runs={runs}
                   activeRun={activeRun}
@@ -320,16 +370,6 @@ export default function App() {
                   onSelect={selectRun}
                 />
               )}
-              <a
-                href={ctaUrl(SIGNUP_URL, "run_in_cloud")}
-                target="_blank"
-                rel="noopener noreferrer"
-                onClick={() => trackCta("run_in_cloud", "topbar")}
-                className="inline-flex items-center gap-1 rounded-lg bg-white px-3 py-1.5 text-xs font-semibold text-black transition-opacity hover:opacity-90"
-              >
-                Run in the cloud
-                <ArrowUpRight className="w-3 h-3" aria-hidden="true" />
-              </a>
             </div>
           </div>
         </div>
@@ -375,7 +415,6 @@ export default function App() {
                 runs={runs}
                 activeRun={activeRun}
                 onSelectRun={selectRun}
-                onVerified={() => void onPastRunsVerified()}
               />
             </div>
           ) : !run && !error ? (
@@ -441,6 +480,7 @@ export default function App() {
       <TrustToast message={TRUST_BANNER} />
     </div>
     </ActionApprovalsProvider>
+    </RunNameContext.Provider>
   );
 }
 
@@ -578,21 +618,6 @@ function FindingsList({
         <div className="rounded-xl border border-[#222] bg-[rgba(255,255,255,0.02)] p-8 text-center text-sm text-[#888]">
           {finished ? "No findings in this run." : "No findings yet. The pentest is still running…"}
         </div>
-        {finished && (
-          <div className="rounded-xl border border-[#222] bg-[rgba(255,255,255,0.02)] p-5">
-            <p className="text-sm font-medium text-white">Stay ahead of new exposures</p>
-            <p className="mt-0.5 mb-3 text-xs text-[#666]">
-              Attack surface monitoring catches new exposures for your org over time.
-            </p>
-            <ProInlineCta
-              label="Attack surface monitoring"
-              desc="Continuous coverage for your whole org."
-              slug="asm"
-              surface="empty_state"
-              icon={Radar}
-            />
-          </div>
-        )}
       </div>
     );
   }
@@ -733,31 +758,6 @@ function OverviewTab({
         </div>
       )}
 
-      {finished && (
-        <div className="animate-card-in rounded-xl border border-[#222] bg-[rgba(255,255,255,0.02)] p-5">
-          <p className="text-sm font-semibold text-white">Strix Cloud</p>
-          <p className="mt-0.5 text-xs text-[#666]">Run your next pentest in Strix Cloud.</p>
-          <div className="mt-3 flex flex-wrap gap-2.5">
-            <ProInlineCta
-              label="Run a pentest in Strix Cloud"
-              desc="Validated findings, autofix, and PR reviews."
-              slug="overview_cloud"
-              surface="overview"
-              icon={Rocket}
-              primary
-            />
-            <ProInlineCta
-              label="Try Strix Enterprise"
-              desc="SSO, compliance-ready reports, VPC or self-hosted deployment."
-              slug="book_demo"
-              surface="overview"
-              icon={Building2}
-              href={DEMO_URL}
-            />
-          </div>
-        </div>
-      )}
-
       {sections.length > 0 ? (
         <div className="animate-card-in rounded-xl border border-[#222] bg-[rgba(255,255,255,0.02)] p-5 space-y-8">
           {sections.map((s) => (
@@ -839,30 +839,6 @@ function AgentsTab({ run, canSteer }: { run: LoadedRun; canSteer: boolean }) {
 
       {/* Live steering: only in-process while the scan runs. Otherwise omitted. */}
       {steerable && <ScanPromptComposer agents={agents} finished={run.finished} />}
-
-      {/* Re-run always routes to Strix Cloud. */}
-      <div className="rounded-xl border border-[#222] bg-[rgba(255,255,255,0.02)] p-5">
-        <p className="text-sm font-semibold text-white">Run this pentest with more depth</p>
-        <p className="mt-0.5 text-xs text-[#666]">Run this pentest again in Strix Cloud.</p>
-        <div className="mt-3 flex flex-wrap gap-2.5">
-          <ProInlineCta
-            label="Re-run in Strix Pro with more depth"
-            desc="More depth, validated findings, and autofix."
-            slug="live_scan"
-            surface="agents"
-            icon={Rocket}
-            primary
-          />
-          <ProInlineCta
-            label="Try Strix Enterprise"
-            desc="SSO, compliance-ready reports, VPC or self-hosted deployment."
-            slug="book_demo"
-            surface="agents"
-            icon={Building2}
-            href={DEMO_URL}
-          />
-        </div>
-      </div>
 
       <AgentDetailModal
         open={selectedAgent !== null}

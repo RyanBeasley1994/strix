@@ -65,6 +65,8 @@ def clean_resume_options(options: dict[str, Any] | None) -> dict[str, Any]:
     minutes = options.get("minutes")
     if isinstance(minutes, (int, float)) and not isinstance(minutes, bool) and 1 <= minutes <= 24 * 60:
         out["minutes"] = int(minutes)
+    if isinstance(options.get("aggressive"), bool):
+        out["aggressive"] = options["aggressive"]
     return out
 
 

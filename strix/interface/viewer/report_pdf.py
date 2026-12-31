@@ -22,6 +22,7 @@ from typing import TYPE_CHECKING, Any
 
 from markdown_it import MarkdownIt
 from pypdf import PdfReader, PdfWriter
+from pypdf.constants import UserAccessPermissions
 from reportlab.lib import colors
 from reportlab.lib.enums import TA_CENTER
 from reportlab.lib.pagesizes import A4
@@ -30,15 +31,19 @@ from reportlab.lib.units import mm
 from reportlab.pdfgen import canvas as pdfcanvas
 from reportlab.platypus import (
     Flowable,
+    Image,
     KeepTogether,
     PageBreak,
     Paragraph,
+    Preformatted,
     SimpleDocTemplate,
     Spacer,
     Table,
     TableStyle,
 )
 
+from strix.core.paths import run_record_path
+from strix.interface.viewer import catalog, engagements, settings
 from strix.interface.viewer.transcript import (
     primary_target,
     read_run_summary,
@@ -48,6 +53,7 @@ from strix.interface.viewer.transcript import (
 
 
 if TYPE_CHECKING:
+    from collections.abc import Callable
     from pathlib import Path
 
     from markdown_it.token import Token
@@ -353,11 +359,20 @@ def _section(styles: dict[str, ParagraphStyle], title: str) -> Table:
     return table
 
 
-def _cover(
-    styles: dict[str, ParagraphStyle], record: dict[str, Any], run_name: str
-) -> list[Flowable]:
+def _brand_header(styles: dict[str, ParagraphStyle], branding: dict[str, Any] | None) -> Table:
+    """The cover header: the operator's logo + brand name if set, else the Strix mark."""
+    logo_file = (branding or {}).get("logo")
+    brand_name = str((branding or {}).get("brandName") or "").strip() or "Strix"
+    mark: Flowable
+    if logo_file:
+        try:
+            mark = Image(logo_file, width=30, height=30, kind="proportional")
+        except Exception:  # noqa: BLE001 - a bad image never breaks the report
+            mark = _LogoMark(30)
+    else:
+        mark = _LogoMark(30)
     header = Table(
-        [[_LogoMark(30), Paragraph("Strix", styles["wordmark"])]],
+        [[mark, Paragraph(_esc(brand_name), styles["wordmark"])]],
         colWidths=[38, _PAGE_W - 40 * mm - 38],
     )
     header.setStyle(
@@ -371,6 +386,35 @@ def _cover(
             ]
         )
     )
+    return header
+
+
+def _prepared_by_flowables(
+    styles: dict[str, ParagraphStyle], branding: dict[str, Any] | None
+) -> list[Flowable]:
+    """A 'Prepared by' line plus contact details, omitting whatever is unset."""
+    if not branding:
+        return []
+    bits: list[str] = []
+    prepared = str(branding.get("preparedBy") or "").strip()
+    if prepared:
+        bits.append(f"Prepared by {_esc(prepared)}")
+    for field in ("contactEmail", "contactPhone"):
+        value = str(branding.get(field) or "").strip()
+        if value:
+            bits.append(_esc(value))
+    if not bits:
+        return []
+    return [Spacer(1, 10), Paragraph("&nbsp;&nbsp;·&nbsp;&nbsp;".join(bits), styles["meta_inline"])]
+
+
+def _cover(
+    styles: dict[str, ParagraphStyle],
+    record: dict[str, Any],
+    run_name: str,
+    branding: dict[str, Any] | None = None,
+) -> list[Flowable]:
+    header = _brand_header(styles, branding)
 
     target = primary_target(record) or "Target"
     meta_rows = [
@@ -421,6 +465,7 @@ def _cover(
         Spacer(1, 20),
         Paragraph("Security Assessment", styles["cover_title"]),
         Paragraph(_esc(target), styles["cover_org"]),
+        *_prepared_by_flowables(styles, branding),
         Spacer(1, 28),
         meta_table,
         Spacer(1, 90),
@@ -633,41 +678,560 @@ def _overview_flowables(
     return story
 
 
-def generate_report_pdf(run_dir: Path) -> bytes:
-    """Render a branded, full-detail PDF report for the run at ``run_dir``."""
-    record = read_run_summary(run_dir)
-    vulns = [v for v in read_vulnerabilities(run_dir) if isinstance(v, dict)]
-    counts = severity_counts(vulns)
-    run_name = str(record.get("run_name") or run_dir.name)
+# PDF metadata keys carrying the detached signature so a re-uploaded report can
+# be checked without the operator re-typing the printed values.
+_META_HASH = "/strix_report_hash"
+_META_SIG = "/strix_report_sig"
 
-    styles = _styles()
+
+def _load_branding(data_root: Path | None) -> dict[str, Any] | None:
+    """Branding fields for the cover, with the logo path resolved if it exists."""
+    if data_root is None:
+        return None
+    record = dict(settings.read_branding(data_root))
+    logo = settings.logo_path(data_root)
+    if logo.is_file():
+        record["logo"] = str(logo)
+    return record
+
+
+def _verification_flowables(
+    styles: dict[str, ParagraphStyle], digest: str, signature: str
+) -> list[Flowable]:
+    return [
+        PageBreak(),
+        _section(styles, "Verification"),
+        Spacer(1, 12),
+        Paragraph(
+            "This report is digitally signed. Check it has not been altered by "
+            "verifying the signature below against the issuer's published Ed25519 "
+            "public key, or by re-uploading this PDF to the issuer's verify endpoint.",
+            styles["body"],
+        ),
+        Paragraph("REPORT HASH (SHA-256)", styles["field_label"]),
+        Paragraph(_esc(digest), styles["code"]),
+        Paragraph("SIGNATURE (Ed25519, base64)", styles["field_label"]),
+        Paragraph(_esc(signature), styles["code"]),
+    ]
+
+
+def _apply_owner_password(pdf_bytes: bytes, owner_password: str) -> bytes:
+    """Lock editing/copying behind ``owner_password`` while leaving the PDF
+    readable without any password (empty user password)."""
+    reader = PdfReader(BytesIO(pdf_bytes))
+    writer = PdfWriter()
+    writer.append(reader)
+    writer.encrypt(
+        user_password="",
+        owner_password=owner_password,
+        algorithm="AES-256",
+        permissions_flag=UserAccessPermissions.PRINT
+        | UserAccessPermissions.PRINT_TO_REPRESENTATION,
+    )
+    out = BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def _embed_signature(pdf_bytes: bytes, digest: str, signature: str) -> bytes:
+    reader = PdfReader(BytesIO(pdf_bytes))
+    writer = PdfWriter()
+    writer.append(reader)
+    writer.add_metadata({_META_HASH: digest, _META_SIG: signature})
+    out = BytesIO()
+    writer.write(out)
+    return out.getvalue()
+
+
+def _render_story(title: str, author: str, make_story: Callable[[], list[Flowable]]) -> bytes:
+    """Render a fresh story to PDF bytes. ``make_story`` must return a new list
+    each call (ReportLab mutates flowables during a build)."""
     buffer = BytesIO()
     doc = SimpleDocTemplate(
         buffer,
         pagesize=A4,
-        title="Strix Security Report",
-        author="Strix",
+        title=title,
+        author=author,
         leftMargin=20 * mm,
         rightMargin=20 * mm,
         topMargin=22 * mm,
         bottomMargin=24 * mm,
     )
-
-    story: list[Flowable] = []
-    story.extend(_cover(styles, record, run_name))
-    story.extend(_overview_flowables(styles, record, len(vulns), counts))
-
-    story.append(PageBreak())
-    story.append(_section(styles, "Findings"))
-    story.append(Spacer(1, 16))
-    if vulns:
-        for index, vuln in enumerate(vulns, start=1):
-            story.extend(_finding_flowables(styles, index, vuln))
-    else:
-        story.append(Paragraph("No findings were recorded for this run.", styles["body"]))
-
-    doc.build(story, canvasmaker=_NumberedCanvas)
+    doc.build(make_story(), canvasmaker=_NumberedCanvas)
     return buffer.getvalue()
+
+
+def _sign_and_lock(
+    data_root: Path, title: str, author: str, make_story: Callable[[], list[Flowable]]
+) -> bytes:
+    """Render, sign (printing the hash/sig on a verification page and embedding a
+    detached signature), and lock editing when a protection password is set.
+
+    The signed hash is the hash of the report *before* the verification page is
+    added, so the value printed on that page, the value embedded in metadata, and
+    the value the verify endpoint checks are all one and the same."""
+    core = _render_story(title, author, make_story)
+    digest, signature = settings.sign_bytes(data_root, core)
+    styles = _styles()
+    final = _render_story(
+        title,
+        author,
+        lambda: [*make_story(), *_verification_flowables(styles, digest, signature)],
+    )
+    final = _embed_signature(final, digest, signature)
+    password = settings.protection_password(data_root)
+    if password:
+        final = _apply_owner_password(final, password)
+    return final
+
+
+def report_signature(pdf_bytes: bytes) -> tuple[str | None, str | None]:
+    """The embedded (hash, signature) of a finished report, or (None, None)."""
+    try:
+        meta = PdfReader(BytesIO(pdf_bytes)).metadata or {}
+    except Exception:  # noqa: BLE001 - a malformed upload is simply unverifiable
+        return None, None
+    return meta.get(_META_HASH), meta.get(_META_SIG)
+
+
+def verify_report_pdf(data_root: Path, pdf_bytes: bytes) -> bool:
+    """True iff a finished report carries our valid signature over its embedded hash."""
+    digest, signature = report_signature(pdf_bytes)
+    if not digest or not signature:
+        return False
+    return settings.verify_signature(data_root, digest, signature)
+
+
+def generate_report_pdf(run_dir: Path, data_root: Path | None = None) -> bytes:
+    """Render a branded, full-detail PDF report for the run at ``run_dir``.
+
+    When ``data_root`` is given the report is branded, signed, and (if a
+    protection password is configured) locked against editing. Without it the
+    raw unsigned PDF is returned (keeps the pure-render path simple to test)."""
+    record = read_run_summary(run_dir)
+    vulns = [v for v in read_vulnerabilities(run_dir) if isinstance(v, dict)]
+    counts = severity_counts(vulns)
+    run_name = str(record.get("run_name") or run_dir.name)
+    branding = _load_branding(data_root)
+    author = str((branding or {}).get("brandName") or "Strix")
+
+    def make_story() -> list[Flowable]:
+        styles = _styles()
+        story: list[Flowable] = []
+        story.extend(_cover(styles, record, run_name, branding))
+        story.extend(_overview_flowables(styles, record, len(vulns), counts))
+        story.append(PageBreak())
+        story.append(_section(styles, "Findings"))
+        story.append(Spacer(1, 16))
+        if vulns:
+            for index, vuln in enumerate(vulns, start=1):
+                story.extend(_finding_flowables(styles, index, vuln))
+        else:
+            story.append(Paragraph("No findings were recorded for this run.", styles["body"]))
+        return story
+
+    if data_root is not None:
+        return _sign_and_lock(data_root, "Strix Security Report", author, make_story)
+    return _render_story("Strix Security Report", author, make_story)
+
+
+_CHECKLIST_LABELS = {
+    "not_checked": "Not checked",
+    "pass": "Pass",
+    "fail": "Fail",
+    "n_a": "N/A",
+}
+_HARDENING_LABELS = {
+    "not_started": "Not started",
+    "in_progress": "In progress",
+    "done": "Done",
+    "client_declined": "Client declined",
+}
+_STATUS_COLORS = {
+    "pass": colors.HexColor("#16a34a"),
+    "done": colors.HexColor("#16a34a"),
+    "fail": colors.HexColor("#dc2626"),
+    "in_progress": colors.HexColor("#ca8a04"),
+    "client_declined": _MUTED,
+    "not_checked": _MUTED,
+    "not_started": _MUTED,
+    "n_a": _MUTED,
+}
+
+
+def _status_pill(styles: dict[str, ParagraphStyle], status: str, label: str) -> Table:
+    color = _STATUS_COLORS.get(status, _MUTED)
+    cell = Paragraph(_esc(label), styles["badge"])
+    table = Table([[cell]], colWidths=[len(label) * 5.6 + 20])
+    table.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), color),
+                ("TOPPADDING", (0, 0), (-1, -1), 3),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 3),
+                ("LEFTPADDING", (0, 0), (-1, -1), 7),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 7),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ]
+        )
+    )
+    table.hAlign = "LEFT"
+    return table
+
+
+def _scan_label(scan: dict[str, Any]) -> str:
+    """Human label for one scan in an engagement: its service, or an Ask's title."""
+    key = str(scan.get("service_key") or "")
+    if key == "ask":
+        return f"Ask: {scan.get('title') or 'free-form test'}"
+    svc = catalog.service(key)
+    return svc.label if svc else (key or "Scan")
+
+
+def _engagement_cover(
+    styles: dict[str, ParagraphStyle],
+    client_name: str,
+    package_label: str,
+    branding: dict[str, Any] | None = None,
+    tests: list[str] | None = None,
+) -> list[Flowable]:
+    header = _brand_header(styles, branding)
+    meta_rows = [
+        ("CLIENT", client_name or "Client"),
+        ("PACKAGE", package_label),
+        ("DATE", datetime.now().astimezone().strftime("%Y-%m-%d")),
+    ]
+    if tests is not None:
+        # Exactly which tests this report covers (all of them, or a selection).
+        meta_rows.append(("TESTS INCLUDED", "\n".join(tests) if tests else "None"))
+    meta_table = Table(
+        [
+            [
+                Paragraph(label, styles["meta_label"]),
+                Paragraph(_esc(value).replace("\n", "<br/>"), styles["meta_value"]),
+            ]
+            for label, value in meta_rows
+        ],
+        colWidths=[38 * mm, _PAGE_W - 40 * mm - 38 * mm],
+    )
+    meta_table.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("TOPPADDING", (0, 0), (-1, -1), 6),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 6),
+                ("LINEBELOW", (0, 0), (-1, -2), 0.5, _BORDER),
+            ]
+        )
+    )
+    confidential = Table([[Paragraph("CONFIDENTIAL", styles["confidential"])]], colWidths=[120])
+    confidential.setStyle(
+        TableStyle(
+            [
+                ("BACKGROUND", (0, 0), (-1, -1), _INK),
+                ("TOPPADDING", (0, 0), (-1, -1), 8),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 8),
+                ("VALIGN", (0, 0), (-1, -1), "MIDDLE"),
+            ]
+        )
+    )
+    confidential.hAlign = "CENTER"
+    # A long test list pushes the badge down; shrink the top spacing to keep the
+    # cover on one page where possible.
+    top = max(40, 150 - 14 * len(tests or []))
+    return [
+        header,
+        Spacer(1, top),
+        Paragraph("PENETRATION TEST REPORT", styles["badge_label"]),
+        Spacer(1, 20),
+        Paragraph(_esc(client_name or "Client"), styles["cover_title"]),
+        Paragraph(_esc(package_label), styles["cover_org"]),
+        *_prepared_by_flowables(styles, branding),
+        Spacer(1, 28),
+        meta_table,
+        Spacer(1, 90),
+        confidential,
+        PageBreak(),
+    ]
+
+
+def _status_table(
+    styles: dict[str, ParagraphStyle], header: tuple[str, ...], rows: list[list[Any]]
+) -> Table:
+    """A two/three-column table (label, status pill, optional note) with a header row."""
+    head = [Paragraph(h.upper(), styles["field_label"]) for h in header]
+    data = [head, *rows]
+    widths = [
+        _PAGE_W - 40 * mm - 34 * mm - (70 * mm if len(header) == 3 else 0),
+        34 * mm,
+    ]
+    if len(header) == 3:
+        widths.append(70 * mm)
+    table = Table(data, colWidths=widths)
+    table.setStyle(
+        TableStyle(
+            [
+                ("VALIGN", (0, 0), (-1, -1), "TOP"),
+                ("LEFTPADDING", (0, 0), (-1, -1), 0),
+                ("RIGHTPADDING", (0, 0), (-1, -1), 8),
+                ("TOPPADDING", (0, 0), (-1, -1), 7),
+                ("BOTTOMPADDING", (0, 0), (-1, -1), 7),
+                ("LINEBELOW", (0, 0), (-1, -1), 0.5, _BORDER),
+                ("LINEBELOW", (0, 0), (-1, 0), 1, _BORDER),
+            ]
+        )
+    )
+    return table
+
+
+def _resolve_engagement_run_dir(base_dir: Path, run_name: str) -> Path | None:
+    # Only a direct child of the runs base holding a run record: the name comes
+    # from the runner's status file and is not trusted as a path.
+    if not isinstance(run_name, str) or run_name in ("", ".", ".."):
+        return None
+    base = base_dir.resolve()
+    candidate = (base / run_name).resolve()
+    if candidate.parent != base:
+        return None
+    return candidate if run_record_path(candidate).is_file() else None
+
+
+def _engagement_scan_flowables(
+    styles: dict[str, ParagraphStyle], scan_runs: list[dict[str, Any]], base_dir: Path
+) -> tuple[list[Flowable], int, dict[str, int]]:
+    """Per-scan sections plus aggregate totals across the given scans."""
+    story: list[Flowable] = []
+    totals = dict.fromkeys(_SEVERITY_ORDER, 0)
+    grand_total = 0
+    for scan in scan_runs:
+        service_label = _scan_label(scan)
+        target = scan.get("target_value") or ""
+        title = service_label + (" (retest)" if scan.get("retest") else "")
+        story.append(_section(styles, title))
+        story.append(Spacer(1, 8))
+        meta_bits = []
+        if target:
+            meta_bits.append(f"<b>Target</b> {_esc(target)}")
+        if scan.get("state"):
+            meta_bits.append(f"<b>Status</b> {_esc(scan.get('state'))}")
+        if meta_bits:
+            story.append(Paragraph("&nbsp;&nbsp;".join(meta_bits), styles["meta_inline"]))
+        run_name = scan.get("run_name")
+        run_dir = _resolve_engagement_run_dir(base_dir, run_name) if run_name else None
+        if run_dir is None:
+            story.append(Spacer(1, 6))
+            story.append(
+                Paragraph(
+                    "This scan has not produced results yet."
+                    if not run_name
+                    else "The results for this scan are no longer on disk.",
+                    styles["body"],
+                )
+            )
+            story.append(Spacer(1, 16))
+            continue
+        vulns = [v for v in read_vulnerabilities(run_dir) if isinstance(v, dict)]
+        counts = severity_counts(vulns)
+        for name in _SEVERITY_ORDER:
+            totals[name] += counts.get(name, 0)
+        grand_total += len(vulns)
+        story.append(Spacer(1, 10))
+        if vulns:
+            for index, vuln in enumerate(vulns, start=1):
+                story.extend(_finding_flowables(styles, index, vuln))
+        else:
+            story.append(Paragraph("No findings were recorded for this scan.", styles["body"]))
+        story.append(Spacer(1, 8))
+    return story, grand_total, totals
+
+
+def _engagement_checklist_flowables(
+    styles: dict[str, ParagraphStyle], engagement: dict[str, Any]
+) -> list[Flowable]:
+    checklists = engagement.get("checklists") or {}
+    if not isinstance(checklists, dict):
+        return []
+    story: list[Flowable] = []
+    for service_key, items in checklists.items():
+        if not isinstance(items, list) or not items:
+            continue
+        svc = catalog.service(str(service_key))
+        story.append(PageBreak())
+        story.append(_section(styles, (svc.label if svc else service_key) + " — checklist"))
+        story.append(Spacer(1, 12))
+        rows: list[list[Any]] = []
+        for item in items:
+            if not isinstance(item, dict):
+                continue
+            status = str(item.get("status") or "not_checked")
+            rows.append(
+                [
+                    Paragraph(_esc(item.get("label") or ""), styles["body"]),
+                    _status_pill(styles, status, _CHECKLIST_LABELS.get(status, status)),
+                    Paragraph(_esc(item.get("note") or ""), styles["body"]),
+                ]
+            )
+        if rows:
+            story.append(_status_table(styles, ("Item", "Status", "Notes"), rows))
+    return story
+
+
+def _engagement_hardening_flowables(
+    styles: dict[str, ParagraphStyle], engagement: dict[str, Any]
+) -> list[Flowable]:
+    items = engagement.get("hardeningItems") or []
+    if not isinstance(items, list) or not items:
+        return []
+    story: list[Flowable] = [
+        PageBreak(),
+        _section(styles, "Website hardening — remediation tracker"),
+        Spacer(1, 12),
+    ]
+    rows: list[list[Any]] = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        status = str(item.get("status") or "not_started")
+        desc = str(item.get("description") or "")
+        if item.get("findingId"):
+            desc += f"\n(finding {item['findingId']})"
+        note = str(item.get("note") or "")
+        rows.append(
+            [
+                Paragraph(_esc(desc), styles["body"]),
+                _status_pill(styles, status, _HARDENING_LABELS.get(status, status)),
+                Paragraph(_esc(note), styles["body"]),
+            ]
+        )
+    if rows:
+        story.append(_status_table(styles, ("Fix", "Status", "Notes"), rows))
+    return story
+
+
+def _engagement_tool_run_flowables(
+    styles: dict[str, ParagraphStyle],
+    engagement: dict[str, Any],
+    data_root: Path | None,
+) -> list[Flowable]:
+    """A section recording each single-tool run in the pentest (operator or agent).
+
+    Reads the pentest's tool-run log so a manually-run tool and an agent-run tool
+    appear the same way, each with the exact resolved argv for audit.
+    """
+    if data_root is None:
+        return []
+    runs = engagements.list_tool_runs(data_root, engagement.get("id", ""))
+    if not runs:
+        return []
+    story: list[Flowable] = [
+        PageBreak(),
+        _section(styles, "Tool runs"),
+        Spacer(1, 12),
+    ]
+    for run in runs:
+        argv = " ".join(str(tok) for tok in run.get("argv", []))
+        header = str(run.get("label") or run.get("tool") or "tool")
+        if run.get("target"):
+            header += f" — {run['target']}"
+        story.append(Paragraph(_esc(header), styles["finding"]))
+        meta = f"<b>Command</b> <font face='Courier'>{_esc(argv)}</font>"
+        if run.get("exitCode") is not None:
+            meta += f"&nbsp;&nbsp;<b>Exit</b> {run['exitCode']}"
+        if run.get("timedOut"):
+            meta += "&nbsp;&nbsp;<b>timed out</b>"
+        story.append(Paragraph(meta, styles["meta_inline"]))
+        output = str(run.get("output") or "").strip()
+        if output:
+            snippet = output[:4000] + ("\n…" if len(output) > 4000 else "")
+            story.append(Spacer(1, 4))
+            story.append(Preformatted(snippet, styles["code"]))
+        story.append(Spacer(1, 12))
+    return story
+
+
+def generate_engagement_report_pdf(
+    engagement: dict[str, Any],
+    client: dict[str, Any],
+    base_dir: Path,
+    data_root: Path | None = None,
+    *,
+    scans: list[dict[str, Any]] | None = None,
+    include_hardening: bool = True,
+) -> bytes:
+    """One combined client-facing PDF covering an engagement (pentest).
+
+    Scan findings from every run (or only ``scans`` when a selection is given),
+    the checklist results of any checklist services (whole-pentest reports
+    only), the website-hardening tracker (unless ``include_hardening`` is
+    false), and a retest section -- laid out in the same visual family as the
+    single-run report. The cover lists exactly which tests are included. With
+    ``data_root`` the report is branded, signed, and (if configured)
+    password-locked.
+    """
+    all_scans = [s for s in engagement.get("scanRuns", []) if isinstance(s, dict)]
+    selected = all_scans if scans is None else scans
+    partial = scans is not None and len(selected) != len(all_scans)
+    tests = [
+        _scan_label(s)
+        + (" (retest)" if s.get("retest") else "")
+        + (f" — {s['target_value']}" if s.get("target_value") else "")
+        for s in selected
+    ]
+    # Legacy engagements carry a package tier; today's are simply a pentest.
+    legacy_pkg = catalog.package(str(engagement.get("package") or ""))
+    package_label = legacy_pkg.label if legacy_pkg else "Penetration test"
+    client_name = str(client.get("name") or "Client")
+    branding = _load_branding(data_root)
+    author = str((branding or {}).get("brandName") or "Strix")
+    title = f"Strix Engagement Report — {client_name}"
+
+    def make_story() -> list[Flowable]:
+        styles = _styles()
+        scan_story, total, counts = _engagement_scan_flowables(styles, selected, base_dir)
+        story: list[Flowable] = []
+        story.extend(_engagement_cover(styles, client_name, package_label, branding, tests))
+        story.append(_section(styles, "Executive Summary"))
+        story.append(Spacer(1, 16))
+        story.append(_severity_grid(styles, counts))
+        story.append(Spacer(1, 10))
+        scan_count = len(selected)
+        story.append(
+            Paragraph(
+                f"<b>{total}</b> findings across {scan_count} "
+                f"scan{'s' if scan_count != 1 else ''} in "
+                + (f"the {package_label} package" if legacy_pkg else "this penetration test")
+                + f" for {_esc(client_name)}."
+                + (" This report covers a selection of the tests." if partial else ""),
+                styles["body"],
+            )
+        )
+        retest_line = (
+            "A retest has been run to confirm the fixes."
+            if engagement.get("retestDone")
+            else "No retest has been run yet."
+        )
+        story.append(Spacer(1, 6))
+        story.append(Paragraph(f"<b>Retest:</b> {retest_line}", styles["body"]))
+        story.append(PageBreak())
+        story.append(_section(styles, "Findings"))
+        story.append(Spacer(1, 16))
+        if scan_story:
+            story.extend(scan_story)
+        else:
+            story.append(
+                Paragraph("No scans have been run for this engagement yet.", styles["body"])
+            )
+        if not partial:
+            story.extend(_engagement_checklist_flowables(styles, engagement))
+            story.extend(_engagement_tool_run_flowables(styles, engagement, data_root))
+        if include_hardening:
+            story.extend(_engagement_hardening_flowables(styles, engagement))
+        return story
+
+    if data_root is not None:
+        return _sign_and_lock(data_root, title, author, make_story)
+    return _render_story(title, author, make_story)
 
 
 def generate_password() -> str:
@@ -700,6 +1264,9 @@ def build_encrypted_report(run_dir: Path) -> tuple[bytes, str, str]:
 __all__ = [
     "build_encrypted_report",
     "encrypt_pdf",
+    "generate_engagement_report_pdf",
     "generate_password",
     "generate_report_pdf",
+    "report_signature",
+    "verify_report_pdf",
 ]

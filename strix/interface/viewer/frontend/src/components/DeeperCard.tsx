@@ -19,12 +19,13 @@ export function DeeperCard({ runName }: { runName: string | null }) {
   const [mode, setMode] = useState<"same" | "standard" | "deep">("deep");
   const [budget, setBudget] = useState("20");
   const [minutes, setMinutes] = useState("120");
+  const [aggressive, setAggressive] = useState(false);
   const [state, setState] = useState<"idle" | "sending" | "sent" | "error">("idle");
 
   const submit = async () => {
     if (state === "sending" || state === "sent") return;
     setState("sending");
-    const options: DeeperOptions = { message: focus.trim() || undefined };
+    const options: DeeperOptions = { message: focus.trim() || undefined, aggressive: aggressive || undefined };
     if (mode !== "same") options.mode = mode;
     const b = Number(budget);
     const m = Number(minutes);
@@ -101,6 +102,19 @@ export function DeeperCard({ runName }: { runName: string | null }) {
               <input type="number" min={1} step={10} value={minutes} onChange={(e) => setMinutes(e.target.value)} className="w-28 rounded-lg border border-[#2a2a2a] bg-black/40 p-2 text-sm text-white" data-testid="deeper-minutes" />
             </label>
           </div>
+
+          <label
+            className={`flex items-start gap-2 rounded-lg border p-2.5 text-xs transition-colors ${
+              aggressive ? "border-red-500/40 bg-red-500/5 text-white" : "border-[#2a2a2a] text-[#888]"
+            }`}
+            data-testid="deeper-aggressive"
+          >
+            <input type="checkbox" className="mt-0.5" checked={aggressive} onChange={(e) => setAggressive(e.target.checked)} />
+            <span>
+              <span className="font-semibold text-white">Aggressive exploitation.</span> Don&apos;t just prove a finding — actually breach it, pull real
+              data, and follow any foothold to other in-scope targets. Still won&apos;t leave anything behind or destroy data.
+            </span>
+          </label>
 
           <div className="flex flex-wrap items-center gap-3">
             <button

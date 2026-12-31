@@ -256,10 +256,15 @@ export async function fetchCapabilities(): Promise<Capabilities> {
 }
 
 /** POST /api/agents/steer. Sends a steering instruction to a running agent. */
-export async function steerAgent(agentId: string, message: string): Promise<SteerResult> {
+export async function steerAgent(
+  agentId: string,
+  message: string,
+  runName: string | null
+): Promise<SteerResult> {
   const { ok, data } = await postJson("/api/agents/steer", {
     agent_id: agentId,
     message,
+    ...(runName ? { run: runName } : {}),
   });
   if (ok && data.ok === true) return { ok: true, resumeRequested: data.resumeRequested === true };
   return { ok: false, error: String(data.error ?? "unavailable") };
@@ -285,9 +290,15 @@ export async function fetchManagerStates(runName?: string | null): Promise<Recor
 export async function sendFindingToManager(
   findingId: string,
   title: string,
-  message: string
+  message: string,
+  runName: string | null
 ): Promise<{ ok: true; status: "requested" | "sent" } | { ok: false; error: string }> {
-  const { ok, data } = await postJson("/api/findings/manager", { finding_id: findingId, title, message });
+  const { ok, data } = await postJson("/api/findings/manager", {
+    finding_id: findingId,
+    title,
+    message,
+    ...(runName ? { run: runName } : {}),
+  });
   if (ok && data.ok === true) return { ok: true, status: data.status === "sent" ? "sent" : "requested" };
   return { ok: false, error: String(data.error ?? "unavailable") };
 }
@@ -300,6 +311,8 @@ export interface DeeperOptions {
   budget?: number;
   /** Minutes. */
   minutes?: number;
+  /** Off by default: actually breach and extract data for every finding, not just prove it. */
+  aggressive?: boolean;
 }
 
 /** POST /api/run/resume: resume a finished run to search deeper, with an optional focus, depth and caps. */
@@ -348,6 +361,497 @@ export async function otpVerify(email: string, code: string): Promise<OtpVerifyR
 
 export async function forgetAuth(): Promise<void> {
   await postJson("/api/auth/forget", {});
+}
+
+// ---------------------------------------------------------------------------
+// Pentest-as-a-service: catalog, clients, engagements, ad-hoc runs
+// ---------------------------------------------------------------------------
+
+export type ServiceKind = "strix_scan" | "checklist" | "manual_tracker";
+
+/** How a service is delivered: in a container, via a drop box, or on-site. */
+export type Delivery = "remote" | "connector" | "onsite";
+
+export interface ServiceScan {
+  target_kind: "url" | "code";
+  mode: string;
+  instruction: string;
+  skills: string[];
+}
+
+export interface CatalogService {
+  key: string;
+  label: string;
+  description: string;
+  kind: ServiceKind;
+  /** Grouping label for the pentest board ("Application", "Wireless", ...). */
+  stage?: string;
+  /** remote (default, omitted by the API), connector (drop box) or onsite. */
+  delivery?: Delivery;
+  /** Operator setup notes for a connector/on-site service. */
+  setup?: string;
+  /** What the operator collects on-site to feed back in. */
+  collect?: string[];
+  /** The operator must attest real-world authorization before this can start. */
+  requiresAuth?: boolean;
+  scan?: ServiceScan;
+  checklist_seed?: { label: string; hint: string }[];
+}
+
+export interface CatalogPackage {
+  key: string;
+  label: string;
+  description: string;
+  service_keys: string[];
+}
+
+export interface Catalog {
+  packages: CatalogPackage[];
+  services: CatalogService[];
+}
+
+export interface Client {
+  id: string;
+  name: string;
+  createdAt: number;
+  engagementCount?: number;
+  activeEngagement?: { id: string; name: string } | null;
+  openFindings?: RunSeverityCounts;
+  running?: number;
+  lastActivity?: number | null;
+}
+
+export interface AgreementFile {
+  filename: string;
+  size: number;
+  sha256: string;
+  uploadedAt: number;
+}
+
+export interface Agreement {
+  excludedHosts: string[];
+  techniqueRestrictions: string;
+  dataHandling: string;
+  testingWindow?: { start: number; end: number };
+  updatedAt?: number;
+}
+
+export interface ScanRun {
+  service_key: string;
+  job_id: string;
+  run_name: string | null;
+  started_at: number;
+  retest?: boolean;
+  state?: string | null;
+  target_kind?: string;
+  target_value?: string;
+  /** Set on "ask" runs. */
+  title?: string;
+  instruction?: string;
+}
+
+export interface ChecklistItem {
+  label: string;
+  hint?: string;
+  status: "not_checked" | "pass" | "fail" | "n_a";
+  note: string;
+}
+
+export interface HardeningItem {
+  id: string;
+  description: string;
+  findingId: string | null;
+  status: "not_started" | "in_progress" | "done" | "client_declined";
+  note: string;
+}
+
+export interface Engagement {
+  id: string;
+  clientId: string;
+  name?: string;
+  reviews?: Record<string, { reviewedAt: number; note?: string } | undefined>;
+  /** A label only: "pentest" today, or a legacy "check" | "test" | "deep_test". */
+  package: string;
+  createdAt: number;
+  status: string;
+  roe: Agreement | null;
+  roeHistory?: { roe: Agreement | null; replacedAt: number }[];
+  scanRuns: ScanRun[];
+  checklists: Record<string, ChecklistItem[]>;
+  hardeningItems: HardeningItem[];
+  retestDone: boolean;
+}
+
+export interface ClientDetail {
+  client: Client;
+  agreement: Agreement | null;
+  agreementFile?: AgreementFile | null;
+  engagements: Engagement[];
+  runs: ScanRun[];
+}
+
+export interface EngagementDetail {
+  engagement: Engagement;
+  client: Client | null;
+  services: CatalogService[];
+}
+
+type ApiResult<T> = { ok: true; data: T } | { ok: false; error: string };
+
+async function okPost<T>(path: string, body: Record<string, unknown>): Promise<ApiResult<T>> {
+  const { ok, data } = await postJson(path, body);
+  if (ok) return { ok: true, data: data as T };
+  return { ok: false, error: String(data.error ?? "unavailable") };
+}
+
+export async function fetchCatalog(): Promise<Catalog> {
+  const obj = (await getJson("/api/catalog")) as Partial<Catalog>;
+  return {
+    packages: Array.isArray(obj?.packages) ? obj.packages : [],
+    services: Array.isArray(obj?.services) ? obj.services : [],
+  };
+}
+
+export async function fetchClients(): Promise<Client[]> {
+  const obj = (await getJson("/api/clients")) as { clients?: Client[] };
+  return Array.isArray(obj?.clients) ? obj.clients : [];
+}
+
+export async function fetchClient(id: string): Promise<ClientDetail> {
+  return (await getJson(`/api/clients/${encodeURIComponent(id)}`)) as ClientDetail;
+}
+
+export async function createClient(name: string): Promise<ApiResult<{ client: Client }>> {
+  return okPost("/api/clients", { name });
+}
+
+export async function saveAgreement(
+  clientId: string,
+  agreement: Partial<Agreement>
+): Promise<ApiResult<{ agreement: Agreement }>> {
+  return okPost(`/api/clients/${encodeURIComponent(clientId)}/agreement`, agreement);
+}
+
+export async function clearAgreement(clientId: string): Promise<ApiResult<unknown>> {
+  return okPost(`/api/clients/${encodeURIComponent(clientId)}/agreement`, { clear: true });
+}
+
+/** Create a pentest for a client. It exposes every service; no package picks a subset. */
+export async function createEngagement(
+  clientId: string,
+  name: string
+): Promise<ApiResult<{ engagement: Engagement }>> {
+  return okPost(`/api/clients/${encodeURIComponent(clientId)}/engagements`, { name });
+}
+
+export function agreementFileUrl(clientId: string): string {
+  return `/api/clients/${encodeURIComponent(clientId)}/agreement/file`;
+}
+
+export async function uploadAgreementFile(
+  clientId: string,
+  file: File
+): Promise<ApiResult<{ agreementFile: AgreementFile }>> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("Could not read that file."));
+    reader.readAsDataURL(file);
+  });
+  return okPost(agreementFileUrl(clientId), {
+    filename: file.name,
+    contentBase64: dataUrl.slice(dataUrl.indexOf(",") + 1),
+  });
+}
+
+/** A finding with the scan it came from. Ids repeat between runs; `key` does not. */
+export type PentestFinding = Vulnerability & {
+  key: string;
+  runName: string;
+  serviceKey: string;
+  jobId: string;
+};
+
+export async function fetchPentestFindings(engagementId: string): Promise<PentestFinding[]> {
+  const obj = (await getJson(`/api/engagements/${encodeURIComponent(engagementId)}/findings`)) as {
+    findings?: Record<string, unknown>[];
+  };
+  return (obj.findings ?? []).flatMap((raw) => {
+    const [parsed] = parseVulnerabilitiesJson(JSON.stringify([raw]), null);
+    if (!parsed) return [];
+    const runName = String(raw.runName ?? "");
+    return [
+      {
+        ...parsed,
+        runName,
+        serviceKey: String(raw.serviceKey ?? ""),
+        jobId: String(raw.jobId ?? ""),
+        key: String(raw.key ?? `${runName}:${parsed.id}`),
+      },
+    ];
+  });
+}
+
+export async function reviewService(
+  engagementId: string,
+  body: { service_key: string; reviewed: boolean; note?: string }
+): Promise<ApiResult<{ engagement: Engagement }>> {
+  return okPost(`/api/engagements/${encodeURIComponent(engagementId)}/services/review`, body);
+}
+
+export type AuditKind = "tool" | "message" | "approval" | "operator";
+
+export interface AuditEntry {
+  id: string;
+  ts: string;
+  kind: AuditKind;
+  actor: string;
+  summary: string;
+  detail?: unknown;
+  runName?: string | null;
+  serviceKey?: string | null;
+}
+
+export interface AuditPage {
+  entries: AuditEntry[];
+  total: number;
+  page: number;
+  pageSize: number;
+  chainValid?: boolean;
+}
+
+function auditQuery(filters: { kind: string; q: string }, page?: number, pageSize?: number): string {
+  const params = new URLSearchParams();
+  if (page) params.set("page", String(page));
+  if (pageSize) params.set("page_size", String(pageSize));
+  if (filters.kind) params.set("kind", filters.kind);
+  if (filters.q) params.set("q", filters.q);
+  return params.toString();
+}
+
+export async function fetchAudit(
+  engagementId: string,
+  filters: { kind: string; q: string },
+  page: number,
+  pageSize: number
+): Promise<AuditPage> {
+  return (await getJson(
+    `/api/engagements/${encodeURIComponent(engagementId)}/audit?${auditQuery(filters, page, pageSize)}`
+  )) as AuditPage;
+}
+
+export function auditCsvUrl(engagementId: string, filters: { kind: string; q: string }): string {
+  return `/api/engagements/${encodeURIComponent(engagementId)}/audit.csv?${auditQuery(filters)}`;
+}
+
+/** Re-apply the client's current agreement to an engagement (old snapshot kept in roeHistory). */
+export async function refreshEngagementRoe(
+  engagementId: string
+): Promise<ApiResult<{ engagement: Engagement }>> {
+  return okPost(`/api/engagements/${encodeURIComponent(engagementId)}/roe`, {});
+}
+
+export async function fetchEngagement(id: string): Promise<EngagementDetail> {
+  return (await getJson(`/api/engagements/${encodeURIComponent(id)}`)) as EngagementDetail;
+}
+
+export async function startService(
+  engagementId: string,
+  body: Record<string, unknown>
+): Promise<ApiResult<{ engagement: Engagement }>> {
+  return okPost(`/api/engagements/${encodeURIComponent(engagementId)}/services/start`, body);
+}
+
+export async function runRetest(
+  engagementId: string,
+  body: Record<string, unknown>
+): Promise<ApiResult<{ engagement: Engagement }>> {
+  return okPost(`/api/engagements/${encodeURIComponent(engagementId)}/retest`, body);
+}
+
+export async function updateChecklistItem(
+  engagementId: string,
+  body: Record<string, unknown>
+): Promise<ApiResult<{ engagement: Engagement }>> {
+  return okPost(`/api/engagements/${encodeURIComponent(engagementId)}/checklist`, body);
+}
+
+export async function saveHardeningItem(
+  engagementId: string,
+  body: Record<string, unknown>
+): Promise<ApiResult<{ engagement: Engagement }>> {
+  return okPost(`/api/engagements/${encodeURIComponent(engagementId)}/hardening`, body);
+}
+
+export interface AdhocResult {
+  job_id: string;
+  run_name: string | null;
+  clientId: string | null;
+}
+
+export async function startAdhocScan(
+  body: Record<string, unknown>
+): Promise<ApiResult<AdhocResult>> {
+  return okPost("/api/scans/adhoc", body);
+}
+
+// ---------------------------------------------------------------------------
+// Tool registry: run one allow-listed tool inside a pentest, and list past runs
+// ---------------------------------------------------------------------------
+
+export interface ToolOption {
+  label: string;
+  choices: string[];
+  default: string;
+}
+
+export interface ToolPreset {
+  key: string;
+  label: string;
+  description: string;
+  /** Option name → chosen value. */
+  options: Record<string, string>;
+}
+
+export interface ToolSpec {
+  key: string;
+  label: string;
+  description: string;
+  binary: string;
+  /** False when the binary isn't installed in this environment. */
+  available: boolean;
+  delivery: Delivery;
+  needsRoot: boolean;
+  targetKinds: string[];
+  needsInterface: boolean;
+  services: string[];
+  options: Record<string, ToolOption>;
+  presets: ToolPreset[];
+}
+
+export interface ToolRun {
+  runId: string;
+  tool: string;
+  label: string;
+  target: string | null;
+  preset: string | null;
+  options: Record<string, string>;
+  argv: string[];
+  exitCode: number | null;
+  timedOut: boolean;
+  truncated: boolean;
+  durationMs: number;
+  ranAt: number;
+  actor: string;
+  outputFile?: string;
+  output?: string;
+}
+
+export interface ToolRunResult {
+  runId: string;
+  argv: string[];
+  exitCode: number | null;
+  output: string;
+  truncated: boolean;
+  timedOut: boolean;
+  stored: string;
+}
+
+export async function fetchTools(engagementId: string): Promise<ToolSpec[]> {
+  const obj = (await getJson(`/api/engagements/${encodeURIComponent(engagementId)}/tools`)) as {
+    tools?: ToolSpec[];
+  };
+  return Array.isArray(obj?.tools) ? obj.tools : [];
+}
+
+export async function fetchToolRuns(engagementId: string): Promise<ToolRun[]> {
+  const obj = (await getJson(
+    `/api/engagements/${encodeURIComponent(engagementId)}/tools/runs`
+  )) as { runs?: ToolRun[] };
+  return Array.isArray(obj?.runs) ? obj.runs : [];
+}
+
+export async function runTool(
+  engagementId: string,
+  body: {
+    tool: string;
+    target?: string;
+    preset?: string;
+    options?: Record<string, string>;
+    interface?: string;
+    confirmedAuthorized?: boolean;
+    timeout?: number;
+  }
+): Promise<ApiResult<ToolRunResult>> {
+  return okPost(`/api/engagements/${encodeURIComponent(engagementId)}/tools/run`, body);
+}
+
+/** No job ids means every scan in the pentest. */
+export function engagementReportUrl(
+  engagementId: string,
+  jobIds: string[] = [],
+  includeFixes = true
+): string {
+  const params = new URLSearchParams();
+  for (const id of jobIds) params.append("job", id);
+  if (!includeFixes) params.set("hardening", "0");
+  const query = params.toString();
+  return `/api/engagements/${encodeURIComponent(engagementId)}/report.pdf${query ? `?${query}` : ""}`;
+}
+
+// ---------------------------------------------------------------------------
+// Global settings: Strix model/provider config + report branding
+// ---------------------------------------------------------------------------
+
+export interface ModelConfig {
+  route?: "chatgpt" | "anthropic" | "custom";
+  model?: string;
+  baseUrl?: string;
+  chatCompletions?: boolean;
+  inputCostPerMtok?: number;
+  outputCostPerMtok?: number;
+  cachedInputCostPerMtok?: number;
+  hasKey: boolean;
+}
+
+export interface Branding {
+  brandName: string;
+  preparedBy: string;
+  contactEmail: string;
+  contactPhone: string;
+  hasLogo: boolean;
+  hasPassword: boolean;
+}
+
+export async function fetchModelConfig(): Promise<ModelConfig> {
+  return (await getJson("/api/settings/model")) as ModelConfig;
+}
+
+export async function saveModelConfig(
+  body: Record<string, unknown>
+): Promise<ApiResult<ModelConfig>> {
+  return okPost("/api/settings/model", body);
+}
+
+export async function fetchBranding(): Promise<Branding> {
+  return (await getJson("/api/settings/branding")) as Branding;
+}
+
+export async function saveBranding(
+  body: Record<string, unknown>
+): Promise<ApiResult<Branding>> {
+  return okPost("/api/settings/branding", body);
+}
+
+export async function fetchReportPublicKey(): Promise<string> {
+  const obj = (await getJson("/api/reports/public-key")) as { publicKey?: string };
+  return obj.publicKey ?? "";
+}
+
+export async function verifyReport(
+  body: Record<string, unknown>
+): Promise<ApiResult<{ valid: boolean }>> {
+  return okPost("/api/reports/verify", body);
 }
 
 export async function sendReport(runName?: string | null): Promise<SendReportResult> {

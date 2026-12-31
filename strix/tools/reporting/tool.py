@@ -1318,6 +1318,12 @@ async def create_vulnerability_report(
         cve: ``CVE-YYYY-NNNNN`` if certain, else omit.
         cwe: ``CWE-NNN`` (most specific child) if certain, else omit.
         code_locations: White-box findings — list of location objects.
+            When the target includes source (a code target, or a URL target
+            whose vulnerable code you traced from a checkout), a confirmed
+            finding is traced to its exact file and line before filing, the
+            same way ``http_exchange_ids`` proves a finding over HTTP. Omit
+            only when no source is reachable for this finding (a pure
+            black-box URL finding with nothing to check out).
         http_exchange_ids: Proxy request IDs that prove this finding.
             Copy these IDs from ``list_requests`` or ``view_request``.
             For a finding validated over HTTP, capture and inspect the

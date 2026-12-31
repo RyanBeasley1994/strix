@@ -9,6 +9,7 @@ import {
 import { ArrowUp, ChevronDown, ChevronUp, Loader2, Sparkles } from "lucide-react";
 import { steerAgent, type TranscriptAgent } from "@/data/serverSource";
 import { track } from "@/lib/cta";
+import { useRunName } from "@/lib/run-context";
 import { cn } from "@/lib/utils";
 
 const ROOT_TARGET_VALUE = "__root__";
@@ -49,6 +50,7 @@ export function ScanPromptComposer({
   const [sending, setSending] = useState(false);
   const [feedback, setFeedback] = useState<string | null>(null);
 
+  const runName = useRunName();
   const isModal = fixedAgentId != null;
 
   // Root = the agent with no parent; fall back to the first agent.
@@ -128,7 +130,7 @@ export function ScanPromptComposer({
     setSending(true);
     setFeedback(null);
     const name = targetName;
-    const res = await steerAgent(targetId, message);
+    const res = await steerAgent(targetId, message, runName);
     setSending(false);
     if (res.ok) {
       setValue("");
@@ -139,7 +141,7 @@ export function ScanPromptComposer({
     } else {
       setFeedback("Could not send that message. Try again.");
     }
-  }, [sending, value, targetId, targetName]);
+  }, [sending, value, targetId, targetName, runName]);
 
   if (!expanded) {
     return (
