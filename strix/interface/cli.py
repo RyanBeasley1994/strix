@@ -1,4 +1,5 @@
 import atexit
+import asyncio
 import contextlib
 import logging
 import signal
@@ -15,6 +16,7 @@ from rich.text import Text
 from strix.config import load_settings
 from strix.config.settings import DEFAULT_MAX_TURNS
 from strix.core.agents import AgentCoordinator
+from strix.core import steering
 from strix.core.runner import run_strix_scan
 from strix.report.state import ReportState, set_global_report_state
 from strix.runtime import session_manager
@@ -247,6 +249,11 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
             update_thread = threading.Thread(target=update_status, daemon=True)
             update_thread.start()
 
+            # Messages sent from the dashboard (a separate `strix view` process) arrive as files in the
+            # run folder; this hands them to the agents while the scan runs.
+            steering_task = asyncio.create_task(
+                steering.pump(report_state.get_run_dir(), coordinator)
+            )
             try:
                 logger.info(
                     "CLI launching scan: run_name=%s targets=%d interactive=%s",
@@ -267,6 +274,7 @@ async def run_cli(args: Any) -> None:  # noqa: PLR0915
                     coordinator=coordinator,
                 )
             finally:
+                steering_task.cancel()
                 stop_updates.set()
                 update_thread.join(timeout=1)
                 with contextlib.suppress(Exception):

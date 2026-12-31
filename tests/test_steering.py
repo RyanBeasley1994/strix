@@ -1,0 +1,50 @@
+import asyncio
+import json
+import time
+
+from strix.core import steering
+
+
+class FakeCoordinator:
+    def __init__(self, known):
+        self.known = set(known)
+        self.sent = []
+
+    async def send(self, agent_id, message):
+        if agent_id not in self.known:
+            return False
+        self.sent.append((agent_id, message))
+        return True
+
+
+def test_queued_message_reaches_the_agent_and_is_filed(tmp_path):
+    steering.enqueue(tmp_path, "root", "look at the admin panel")
+    coord = FakeCoordinator({"root"})
+    assert asyncio.run(steering.deliver_pending(tmp_path, coord)) == 1
+    assert coord.sent == [
+        ("root", {"from": "user", "content": "look at the admin panel", "type": "instruction"})
+    ]
+    assert not list(steering.inbox_dir(tmp_path).glob("*.json"))
+    (done,) = steering.done_dir(tmp_path).glob("*.json")
+    assert json.loads(done.read_text())["status"] == "delivered"
+
+
+def test_unknown_agent_is_retried_then_filed_failed(tmp_path):
+    steering.enqueue(tmp_path, "ghost", "hello")
+    coord = FakeCoordinator({"root"})
+    assert asyncio.run(steering.deliver_pending(tmp_path, coord)) == 0
+    assert len(list(steering.inbox_dir(tmp_path).glob("*.json"))) == 1
+    later = time.time() + steering.GIVE_UP_SECONDS + 5
+    assert asyncio.run(steering.deliver_pending(tmp_path, coord, now=later)) == 0
+    assert not list(steering.inbox_dir(tmp_path).glob("*.json"))
+    (done,) = steering.done_dir(tmp_path).glob("*.json")
+    assert json.loads(done.read_text())["status"] == "failed"
+
+
+def test_messages_arrive_in_order_and_junk_is_dropped(tmp_path):
+    steering.enqueue(tmp_path, "root", "first")
+    steering.enqueue(tmp_path, "root", "second")
+    (steering.inbox_dir(tmp_path) / "0-bad.json").write_text("not json")
+    coord = FakeCoordinator({"root"})
+    assert asyncio.run(steering.deliver_pending(tmp_path, coord)) == 2
+    assert [m["content"] for _, m in coord.sent] == ["first", "second"]

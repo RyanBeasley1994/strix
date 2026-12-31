@@ -170,6 +170,10 @@ export default function App() {
   );
   const selected = run?.vulnerabilities.find((v) => v.id === selectedId) ?? null;
   const agentCount = run?.transcript.agents.length ?? 0;
+  // The root agent is who the Exploit button steers: whichever agent has no parent, or the
+  // first in the roster if that is ever ambiguous. Only offered while the run is live and steerable.
+  const rootAgentId = run?.transcript.agents.find((a) => !a.parent_id)?.id ?? run?.transcript.agents[0]?.id ?? null;
+  const exploitTargetAgentId = canSteer && run && !run.finished ? rootAgentId : null;
   const verified = auth?.verified === true;
 
   // The run's persisted MCP roster (from run.json via /api/run), plus the set of
@@ -415,7 +419,7 @@ export default function App() {
                   >
                     <ArrowLeft className="w-4 h-4" /> Back to all findings
                   </button>
-                  <VulnerabilityDetail vulnerability={selected} />
+                  <VulnerabilityDetail vulnerability={selected} exploitTargetAgentId={exploitTargetAgentId} />
                 </div>
               ) : (
                 <FindingsList
