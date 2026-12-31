@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { Building2, Plus } from "lucide-react";
-import { createClient, fetchClients, type Client } from "@/data/serverSource";
+import { createClient, fetchClients, setupDemo, type Client } from "@/data/serverSource";
 import { useData } from "./useData";
 import { go } from "./router";
 import {
@@ -36,9 +36,18 @@ export function ClientList() {
   const [query, setQuery] = useState("");
   const [adding, setAdding] = useState(false);
 
+  const [demoBusy, setDemoBusy] = useState(false);
+
   const clients = data ?? [];
   const filtered = clients.filter((c) => c.name.toLowerCase().includes(query.trim().toLowerCase()));
   const { visible, pager } = usePaged(filtered, 7);
+
+  const startDemo = async () => {
+    setDemoBusy(true);
+    const res = await setupDemo();
+    setDemoBusy(false);
+    if (res.ok) go("clients", res.data.clientId, "p", res.data.engagementId, "tests");
+  };
 
   const columns: Column<Client>[] = [
     {
@@ -95,10 +104,15 @@ export function ClientList() {
         title="Clients"
         sub="Review pentests, findings and recent activity by client."
         actions={
-          <Button variant="primary" onClick={() => setAdding(true)}>
-            <Plus className="h-4 w-4" aria-hidden="true" />
-            New client
-          </Button>
+          <>
+            <Button onClick={() => void startDemo()} disabled={demoBusy}>
+              {demoBusy ? "Setting up…" : "Try a demo target"}
+            </Button>
+            <Button variant="primary" onClick={() => setAdding(true)}>
+              <Plus className="h-4 w-4" aria-hidden="true" />
+              New client
+            </Button>
+          </>
         }
       />
 

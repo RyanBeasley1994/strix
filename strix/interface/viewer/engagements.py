@@ -182,6 +182,35 @@ def create_engagement(
     return record
 
 
+DEMO_CLIENT_NAME = "Demo (Juice Shop)"
+DEMO_TARGET_URL = "http://juice-shop:3000"
+
+
+def setup_demo(data_root: Path) -> dict[str, Any]:
+    """Create (or reuse) the built-in demo: a 'Demo (Juice Shop)' client with a
+    black-box pentest pointed at the practice target.
+
+    The pentest is flagged ``demo`` so every scan in it carries the demo flag and
+    the runner lets it reach the one internal practice host. No source is used --
+    it is a url (black-box) target only. Start the target itself with:
+    ``./scripts/compose.sh --profile demo up -d juice-shop``.
+    """
+    existing = next(
+        (c for c in clients.list_clients(data_root) if c.get("name") == DEMO_CLIENT_NAME),
+        None,
+    )
+    client = existing or clients.create_client(data_root, DEMO_CLIENT_NAME)
+    engagement = create_engagement(data_root, client["id"], name="Juice Shop demo")
+    engagement["demo"] = True
+    engagement["demoTarget"] = DEMO_TARGET_URL
+    save_engagement(data_root, engagement)
+    return {
+        "clientId": client["id"],
+        "engagementId": engagement["id"],
+        "target": DEMO_TARGET_URL,
+    }
+
+
 def list_engagements(data_root: Path, client_id: str) -> list[dict[str, Any]]:
     base = clients.engagements_dir(data_root, client_id)
     if not base.is_dir():
@@ -274,6 +303,7 @@ def build_job(
     client_id: str | None = None,
     engagement_id: str | None = None,
     service_key: str | None = None,
+    demo: bool = False,
 ) -> dict[str, Any]:
     """Build a job dict in the exact shape coding-env's runner expects.
 
@@ -312,6 +342,10 @@ def build_job(
         job["engagementId"] = engagement_id
     if service_key:
         job["serviceKey"] = service_key
+    if demo:
+        # Lets the runner reach the one internal practice-target host. Only ever
+        # set for a scan in the built-in demo pentest, never from user input.
+        job["demo"] = True
     return job
 
 
@@ -479,6 +513,7 @@ def start_service(
     auth_section = auth_instruction(accounts)
     if auth_section:
         instruction = f"{instruction}\n\n{auth_section}"
+    demo = bool(engagement.get("demo"))
     job = build_job(
         target_kind=svc.scan.target_kind,
         target_value=target_value,
@@ -486,11 +521,12 @@ def start_service(
         instruction=instruction,
         budget=budget,
         minutes=minutes,
-        confirmed_owner=confirmed_owner,
+        confirmed_owner=confirmed_owner or demo,
         roe=engagement.get("roe"),
         client_id=engagement.get("clientId"),
         engagement_id=engagement.get("id"),
         service_key=service_key,
+        demo=demo,
     )
     job_id = write_job(data_root, job)
     # Do not wait for the runner: refresh_scan_runs resolves the run name later.
@@ -684,6 +720,7 @@ def start_adhoc_scan(
     # stored/shown instruction below.
     auth_section = auth_instruction(accounts)
     job_instruction = f"{instruction}\n\n{auth_section}" if auth_section else instruction
+    demo = bool(engagement.get("demo")) if engagement is not None else False
     job = build_job(
         target_kind=target_kind,
         target_value=target_value,
@@ -691,11 +728,12 @@ def start_adhoc_scan(
         instruction=job_instruction,
         budget=budget,
         minutes=minutes,
-        confirmed_owner=confirmed_owner,
+        confirmed_owner=confirmed_owner or demo,
         roe=roe,
         client_id=client_id,
         engagement_id=engagement_id,
         service_key=ASK_SERVICE_KEY if engagement is not None else None,
+        demo=demo,
     )
     job_id = write_job(data_root, job)
     result: dict[str, Any] = {"job_id": job_id, "run_name": None, "clientId": client_id}
@@ -1077,6 +1115,7 @@ __all__ = [
     "run_status",
     "runs_for_client",
     "safe_run_dir",
+    "setup_demo",
     "save_engagement",
     "select_scans",
     "set_review",

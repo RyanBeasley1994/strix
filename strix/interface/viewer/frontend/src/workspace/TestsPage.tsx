@@ -73,6 +73,16 @@ export function TestsPage({
   return (
     <div>
       <PageHeader title="Tests" sub="Review test details and previous runs by stage." />
+      {data.engagement.demo && (
+        <div className="mb-4 rounded-lg border border-line bg-raised/40 p-3 text-xs text-muted">
+          Demo pentest against OWASP Juice Shop (black-box, no source). Start the target on your
+          stack with{" "}
+          <code className="rounded bg-raised px-1">
+            ./scripts/compose.sh --profile demo up -d juice-shop
+          </code>
+          , then run any test; the agent reaches it at http://juice-shop:3000.
+        </div>
+      )}
       <Panel
         flush
         title={`Tests (${services.length})`}
@@ -146,6 +156,7 @@ export function TestsPage({
         <StartModal
           service={starting}
           engagementId={engagementId}
+          defaultTarget={data.engagement.demoTarget ?? ""}
           onClose={() => setStarting(null)}
           onStarted={() => {
             setStarting(null);
@@ -252,16 +263,18 @@ function RunState({ run }: { run: ScanRun }) {
 function StartModal({
   service,
   engagementId,
+  defaultTarget = "",
   onClose,
   onStarted,
 }: {
   service: CatalogService;
   engagementId: string;
+  defaultTarget?: string;
   onClose: () => void;
   onStarted: () => void;
 }) {
   const kind = service.scan?.target_kind ?? "url";
-  const [target, setTarget] = useState("");
+  const [target, setTarget] = useState(kind === "url" ? defaultTarget : "");
   const [mode, setMode] = useState(service.scan?.mode ?? "standard");
   const [owner, setOwner] = useState(false);
   const [authorized, setAuthorized] = useState(false);

@@ -895,7 +895,10 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
             if path in ("/api/settings/model", "/api/settings/branding"):
                 self._handle_settings_post(path)
                 return
-            if path == "/api/scans/adhoc" or path.startswith(("/api/clients", "/api/engagements")):
+            if (
+                path in ("/api/scans/adhoc", "/api/demo/setup")
+                or path.startswith(("/api/clients", "/api/engagements"))
+            ):
                 self._handle_services_post(path)
                 return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
@@ -918,6 +921,10 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
             # /api/scans/adhoc
             if path == "/api/scans/adhoc":
                 self._start_adhoc(data_root, body)
+                return
+            # /api/demo/setup -- create (or reuse) the Juice Shop demo client+pentest
+            if path == "/api/demo/setup":
+                self._send_json(HTTPStatus.OK, engagements.setup_demo(data_root))
                 return
             # /api/clients
             if path == "/api/clients":

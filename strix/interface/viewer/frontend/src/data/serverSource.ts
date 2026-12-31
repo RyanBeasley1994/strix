@@ -480,6 +480,10 @@ export interface Engagement {
   checklists: Record<string, ChecklistItem[]>;
   hardeningItems: HardeningItem[];
   retestDone: boolean;
+  /** The built-in Juice Shop demo pentest: scans carry the demo flag and may
+   * reach the practice target. demoTarget is the pre-filled target URL. */
+  demo?: boolean;
+  demoTarget?: string;
 }
 
 export interface ClientDetail {
@@ -523,6 +527,13 @@ export async function fetchClient(id: string): Promise<ClientDetail> {
 
 export async function createClient(name: string): Promise<ApiResult<{ client: Client }>> {
   return okPost("/api/clients", { name });
+}
+
+/** Create (or reuse) the built-in Juice Shop demo client + black-box pentest. */
+export async function setupDemo(): Promise<
+  ApiResult<{ clientId: string; engagementId: string; target: string }>
+> {
+  return okPost("/api/demo/setup", {});
 }
 
 export async function saveAgreement(
