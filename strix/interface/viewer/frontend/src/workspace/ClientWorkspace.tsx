@@ -212,7 +212,7 @@ function PageBody({
     case "tests":
       return <TestsPage engagementId={eid} onOpenRun={onOpenRun} />;
     case "tools":
-      return <ToolsPage engagementId={eid} />;
+      return <ToolsPage engagementId={eid} onOpenRun={onOpenRun} />;
     case "ask":
       return <AskPage clientId={clientId} engagementId={eid} onOpenRun={onOpenRun} />;
     case "agents":

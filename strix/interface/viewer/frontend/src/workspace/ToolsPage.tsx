@@ -3,6 +3,7 @@ import {
   fetchToolRuns,
   fetchTools,
   runTool,
+  startAdhocScan,
   type ToolRun,
   type ToolRunResult,
   type ToolSpec,
@@ -22,12 +23,20 @@ import {
   Panel,
   Pill,
   Select,
+  TextArea,
   TextInput,
 } from "./ui";
 
-export function ToolsPage({ engagementId }: { engagementId: string }) {
+export function ToolsPage({
+  engagementId,
+  onOpenRun,
+}: {
+  engagementId: string;
+  onOpenRun?: (name: string) => void;
+}) {
   const { data: tools, error, loading } = useData<ToolSpec[]>(() => fetchTools(engagementId), [engagementId]);
   const [open, setOpen] = useState(false);
+  const [agentOpen, setAgentOpen] = useState(false);
   const runs = useData<ToolRun[]>(() => fetchToolRuns(engagementId), [engagementId]);
 
   if (loading && !tools) return <Loading />;
@@ -44,12 +53,24 @@ export function ToolsPage({ engagementId }: { engagementId: string }) {
     <div>
       <PageHeader
         title="Tools"
-        sub="Runs are scope-checked and logged."
+        sub="Run an agent that uses any tool it needs, or run one tool yourself. Everything is scope-checked and logged."
         actions={
-          <Button variant="primary" onClick={() => setOpen(true)} disabled={!tools.length}>
-            Run a tool
-          </Button>
+          <>
+            <Button variant="primary" onClick={() => setAgentOpen(true)}>
+              Run an agent
+            </Button>
+            <Button onClick={() => setOpen(true)} disabled={!tools.length}>
+              Run one tool
+            </Button>
+          </>
         }
+      />
+
+      <AgentRunner
+        open={agentOpen}
+        onClose={() => setAgentOpen(false)}
+        engagementId={engagementId}
+        onOpenRun={onOpenRun}
       />
       <div className="mb-4 flex flex-wrap items-center gap-2 text-sm text-muted">
         <Pill status="done">{tools.filter((t) => t.available).length} installed</Pill>
@@ -72,6 +93,121 @@ export function ToolsPage({ engagementId }: { engagementId: string }) {
         <RecentRuns runs={runs.data ?? []} />
       )}
     </div>
+  );
+}
+
+const AGENT_MODES = [
+  { value: "quick", label: "Quick" },
+  { value: "standard", label: "Standard" },
+  { value: "deep", label: "Deep (most thorough, most exploitation)" },
+];
+
+function AgentRunner({
+  open,
+  onClose,
+  engagementId,
+  onOpenRun,
+}: {
+  open: boolean;
+  onClose: () => void;
+  engagementId: string;
+  onOpenRun?: (name: string) => void;
+}) {
+  const [kind, setKind] = useState("url");
+  const [target, setTarget] = useState("");
+  const [instruction, setInstruction] = useState("");
+  const [mode, setMode] = useState("standard");
+  const [owner, setOwner] = useState(false);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+  const [queued, setQueued] = useState<string | null>(null);
+
+  if (!open) return null;
+
+  const ready = target.trim() && instruction.trim() && owner;
+
+  const run = async () => {
+    setBusy(true);
+    setErr(null);
+    setQueued(null);
+    const res = await startAdhocScan({
+      engagement_id: engagementId,
+      target_kind: kind,
+      target: target.trim(),
+      instruction: instruction.trim(),
+      mode,
+      confirmedOwner: owner,
+    });
+    setBusy(false);
+    if (!res.ok) {
+      setErr(res.error);
+      return;
+    }
+    if (res.data.run_name && onOpenRun) {
+      onOpenRun(res.data.run_name);
+      onClose();
+      return;
+    }
+    setQueued(res.data.job_id);
+  };
+
+  return (
+    <Modal
+      title="Run an agent"
+      sub="A Strix agent that plans, spawns sub-agents and uses whatever tools it needs — recon through exploitation — against an in-scope target. It runs as a scan in this pentest."
+      onClose={onClose}
+      wide
+    >
+      <div className="space-y-4">
+        <div className="grid gap-4 sm:grid-cols-[150px_1fr]">
+          <Field label="Target kind">
+            <Select value={kind} onChange={(e) => setKind(e.target.value)}>
+              <option value="url">URL</option>
+              <option value="code">Code</option>
+            </Select>
+          </Field>
+          <Field label="Target">
+            <TextInput
+              value={target}
+              onChange={(e) => setTarget(e.target.value)}
+              placeholder={kind === "code" ? "/path/to/repo" : "https://app.client.com"}
+            />
+          </Field>
+        </div>
+        <Field label="What should the agent do?" hint="Describe the goal; it decides which tools and sub-agents to use.">
+          <TextArea
+            rows={4}
+            value={instruction}
+            onChange={(e) => setInstruction(e.target.value)}
+            placeholder="Find and exploit any way to take over an account, then prove impact."
+          />
+        </Field>
+        <Field label="Depth">
+          <Select value={mode} onChange={(e) => setMode(e.target.value)}>
+            {AGENT_MODES.map((m) => (
+              <option key={m.value} value={m.value}>
+                {m.label}
+              </option>
+            ))}
+          </Select>
+        </Field>
+        <Checkbox checked={owner} onChange={setOwner}>
+          I confirm this target is in scope for this client and I&rsquo;m authorised to test it.
+        </Checkbox>
+        {err && <ErrorNote message={err} />}
+        {queued && (
+          <p className="text-sm text-emerald-300">
+            Agent queued (job {queued}). It will appear under Live agents once it starts.
+          </p>
+        )}
+        <div className="flex justify-end gap-2 pt-1">
+          <Button onClick={onClose}>Close</Button>
+          <Button variant="primary" onClick={() => void run()} disabled={!ready || busy}>
+            {busy ? "Starting…" : "Start agent"}
+          </Button>
+        </div>
+      </div>
+    </Modal>
   );
 }
 
