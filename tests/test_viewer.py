@@ -767,3 +767,35 @@ def test_server_rejects_path_traversal(tmp_path: Path, monkeypatch: pytest.Monke
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def test_a_finished_run_can_be_resumed_deeper_with_new_depth_and_caps(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    finished = _make_run(tmp_path, "done", status="completed", end_time="2026-01-01T00:00:00Z")
+    running = _make_run(tmp_path, "live", status="running", end_time=None)
+    _bundle(tmp_path, monkeypatch)
+
+    httpd, url, token = serve(finished, open_browser=False)
+    try:
+        body = {"message": "try harder on auth", "mode": "deep", "budget": 30, "minutes": 240}
+        assert _post(url, "/api/run/resume", body)[0] == 403
+        cookie = _session_cookie(url, token)
+
+        status, raw = _post(url, "/api/run/resume", body, cookie=cookie)
+        assert status == 200 and json.loads(raw)["resumeRequested"] is True
+        saved = json.loads((finished / "steering" / "resume_request.json").read_text())
+        assert (saved["message"], saved["mode"], saved["budget"], saved["minutes"]) == ("try harder on auth", "deep", 30.0, 240)
+
+        # No instruction given: a sensible "search deeper" one is used. Bad options are dropped.
+        status, _ = _post(url, "/api/run/resume", {"mode": "nonsense", "budget": -1}, cookie=cookie)
+        assert status == 200
+        saved = json.loads((finished / "steering" / "resume_request.json").read_text())
+        assert "deeper" in saved["message"] and "mode" not in saved and "budget" not in saved
+
+        # A run that is still going is steered, not resumed.
+        status, _ = _post(url, "/api/run/resume", {"run": running.name}, cookie=cookie)
+        assert status in (401, 404, 409)
+    finally:
+        httpd.shutdown()
+        httpd.server_close()

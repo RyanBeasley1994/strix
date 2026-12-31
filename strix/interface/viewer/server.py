@@ -199,6 +199,8 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                     self._handle_steer()
                 elif path == "/api/findings/manager":
                     self._handle_manager_request()
+                elif path == "/api/run/resume":
+                    self._handle_run_resume()
                 elif path == "/api/approvals/decide":
                     self._handle_approval_decision()
                 else:
@@ -505,6 +507,38 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
 
         # A whole finding (description, impact, PoC, fix) goes to the manager, so more than a steering note.
         _MANAGER_MESSAGE_MAX = 20000
+
+        def _handle_run_resume(self) -> None:
+            """Asks for a finished run to be resumed and searched deeper: an instruction, plus optionally a
+            deeper scan mode and bigger caps. Left for whatever launched the run to pick up, like a message
+            sent to a finished run (see steering.request_resume)."""
+            if not self._has_session():
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+                return
+            body = self._read_body()
+            run_param = body.get("run")
+            run_dir = resolve_run_dir(
+                state.base_dir, run_param if isinstance(run_param, str) and run_param else None, state.run_dir
+            )
+            if run_dir is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown run"})
+                return
+            if not read_run_summary(run_dir).get("finished", False):
+                # A live scan is steered with a message instead; resuming one that is still running makes no sense.
+                self._send_json(HTTPStatus.CONFLICT, {"error": "run_not_finished"})
+                return
+            message = body.get("message")
+            if not isinstance(message, str) or not message.strip():
+                message = (
+                    "Resume this scan and search deeper. Re-check the areas already covered for what was "
+                    "missed, follow up every lead and partial finding, chain what was found into real impact, "
+                    "and look at the parts of the target not yet explored."
+                )
+            if len(message) > self._STEER_MESSAGE_MAX:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_message"})
+                return
+            steering.request_resume(run_dir, message.strip(), body)
+            self._send_json(HTTPStatus.OK, {"ok": True, "resumeRequested": True})
 
         def _handle_manager_request(self) -> None:
             """Leaves a finding for Tendril to hand to the project manager (see manager_handoff)."""

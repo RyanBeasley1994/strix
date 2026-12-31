@@ -24,6 +24,7 @@ import AgentDetailModal from "@/components/live/AgentDetailModal";
 import { ActionApprovalsProvider, ActionApprovalBanner } from "@/components/live/ActionApprovals";
 import { ScanPromptComposer } from "@/components/live/ScanPromptComposer";
 import { severityCounts, type ParsedRunSummary } from "@/lib/local-run-parser";
+import { DeeperCard } from "@/components/DeeperCard";
 import {
   fetchAll,
   fetchAuthStatus,
@@ -728,6 +729,7 @@ function OverviewTab({
             <Download className="h-3.5 w-3.5" aria-hidden="true" />
             Download PDF
           </a>
+          <DeeperCard runName={runName} />
         </div>
       )}
 

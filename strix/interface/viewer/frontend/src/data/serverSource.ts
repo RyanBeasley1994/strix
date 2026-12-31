@@ -292,6 +292,26 @@ export async function sendFindingToManager(
   return { ok: false, error: String(data.error ?? "unavailable") };
 }
 
+export interface DeeperOptions {
+  /** What to focus on; blank asks for a general "search deeper". */
+  message?: string;
+  mode?: "quick" | "standard" | "deep";
+  /** Dollars. */
+  budget?: number;
+  /** Minutes. */
+  minutes?: number;
+}
+
+/** POST /api/run/resume: resume a finished run to search deeper, with an optional focus, depth and caps. */
+export async function requestDeeperResume(
+  runName: string | null,
+  options: DeeperOptions
+): Promise<{ ok: true } | { ok: false; error: string }> {
+  const { ok, data } = await postJson("/api/run/resume", { run: runName, ...options });
+  if (ok && data.ok === true) return { ok: true };
+  return { ok: false, error: String(data.error ?? "unavailable") };
+}
+
 export type SubmitFeedbackResult = { ok: true } | { ok: false; error: string };
 
 /**

@@ -47,11 +47,36 @@ def _write_atomic(path: Path, payload: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
-def request_resume(run_dir: Path, message: str) -> None:
+RESUME_MODES = ("quick", "standard", "deep")
+
+
+def clean_resume_options(options: dict[str, Any] | None) -> dict[str, Any]:
+    """The depth and caps a dashboard may ask a resume to use: a scan mode, a spend cap in dollars and a
+    time cap in minutes. Anything missing, malformed or out of range is dropped, so the runner falls back
+    to the original scan's own settings (it applies its own limits as well)."""
+    out: dict[str, Any] = {}
+    if not isinstance(options, dict):
+        return out
+    if options.get("mode") in RESUME_MODES:
+        out["mode"] = options["mode"]
+    budget = options.get("budget")
+    if isinstance(budget, (int, float)) and not isinstance(budget, bool) and 0 < budget <= 1000:
+        out["budget"] = float(budget)
+    minutes = options.get("minutes")
+    if isinstance(minutes, (int, float)) and not isinstance(minutes, bool) and 1 <= minutes <= 24 * 60:
+        out["minutes"] = int(minutes)
+    return out
+
+
+def request_resume(run_dir: Path, message: str, options: dict[str, Any] | None = None) -> None:
     """A message sent to a finished run: there is no live scan to queue it in, so it is left for
     whatever launched this run (the CLI's own job runner, in coding-env) to notice and resume the
-    scan with this message as its new instruction. Overwrites any request not yet picked up."""
-    _write_atomic(resume_request_path(run_dir), {"message": message, "requested_at": time.time()})
+    scan with this message as its new instruction, and optionally a different depth and caps.
+    Overwrites any request not yet picked up."""
+    _write_atomic(
+        resume_request_path(run_dir),
+        {"message": message, "requested_at": time.time(), **clean_resume_options(options)},
+    )
 
 
 _sequence = itertools.count()

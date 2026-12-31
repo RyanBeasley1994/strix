@@ -58,3 +58,21 @@ def test_request_resume_writes_a_file_the_runner_can_pick_up(tmp_path):
     # A later request overwrites rather than piling up: only one resume makes sense at a time.
     steering.request_resume(tmp_path, "actually focus on the API")
     assert json.loads(steering.resume_request_path(tmp_path).read_text())["message"] == "actually focus on the API"
+
+
+def test_a_resume_request_carries_only_valid_depth_and_caps(tmp_path):
+    steering.request_resume(
+        tmp_path, "go deeper", {"mode": "deep", "budget": 25, "minutes": 180, "extra": "x"}
+    )
+    saved = json.loads(steering.resume_request_path(tmp_path).read_text())
+    assert (saved["message"], saved["mode"], saved["budget"], saved["minutes"]) == ("go deeper", "deep", 25.0, 180)
+    assert "extra" not in saved
+
+
+def test_bad_resume_options_are_dropped_not_trusted(tmp_path):
+    cleaned = steering.clean_resume_options(
+        {"mode": "insane", "budget": -3, "minutes": 99999}
+    )
+    assert cleaned == {}
+    assert steering.clean_resume_options({"budget": True, "minutes": "60"}) == {}
+    assert steering.clean_resume_options(None) == {}
