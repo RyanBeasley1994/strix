@@ -26,6 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
+from strix.core import steering
 from strix.core.paths import run_record_path
 from strix.interface.viewer import auth
 from strix.interface.viewer.transcript import (
@@ -260,7 +261,7 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
             if path == "/api/capabilities":
                 # Steering is only possible when the viewer shares a live scan's
                 # coordinator + event loop (the TUI launcher wires a handler).
-                self._send_json(HTTPStatus.OK, {"can_steer": state.steer_handler is not None})
+                self._send_json(HTTPStatus.OK, {"can_steer": self._can_steer()})
                 return
             if path == "/api/auth/status":
                 self._handle_auth_status()
@@ -480,6 +481,13 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 return
             self._send_json(HTTPStatus.OK, {"ok": True})
 
+        def _can_steer(self) -> bool:
+            """In-process viewers deliver directly; a standalone viewer of a live run queues the
+            message in the run's steering inbox for the scan to pick up."""
+            if state.steer_handler is not None:
+                return True
+            return not read_run_summary(state.run_dir).get("finished", True)
+
         def _handle_steer(self) -> None:
             if not self._has_session():
                 self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
@@ -498,8 +506,12 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_message"})
                 return
             if state.steer_handler is None:
-                # Standalone / finished-run viewing has no live scan to steer.
-                self._send_json(HTTPStatus.FORBIDDEN, {"error": "steering_unavailable"})
+                if not self._can_steer():
+                    # A finished run has no live scan to steer.
+                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "steering_unavailable"})
+                    return
+                steering.enqueue(state.run_dir, agent_id.strip(), message)
+                self._send_json(HTTPStatus.OK, {"ok": True, "queued": True})
                 return
             delivered = state.steer_handler(agent_id, message)
             if delivered:
