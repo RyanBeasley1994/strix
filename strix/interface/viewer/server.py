@@ -17,6 +17,7 @@ from __future__ import annotations
 import json
 import logging
 import mimetypes
+import re
 import secrets
 import threading
 import webbrowser
@@ -296,6 +297,8 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.OK, read_vulnerabilities(run_dir))
             elif path == "/api/findings/manager":
                 self._send_json(HTTPStatus.OK, {"findings": manager_handoff.states(run_dir)})
+            elif path == "/api/report/pdf":
+                self._handle_report_download(run_dir)
             elif path == "/api/report":
                 self._send_json(HTTPStatus.OK, {"markdown": read_report_markdown(run_dir)})
             elif path == "/api/transcript":
@@ -382,6 +385,22 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 return
             auth.forget()
             self._send_json(HTTPStatus.OK, {"ok": True})
+
+        def _handle_report_download(self, run_dir: Path) -> None:
+            """The run's PDF report, built here and handed straight to the browser: nothing is emailed
+            and no verification is needed, so it works offline and stays on this machine."""
+            from strix.interface.viewer.report_pdf import generate_report_pdf
+
+            summary = read_run_summary(run_dir)
+            run_name = re.sub(r"[^\w.-]+", "-", str(summary.get("run_name") or run_dir.name))
+            content = generate_report_pdf(run_dir)
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("Content-Disposition", f'attachment; filename="strix-report-{run_name}.pdf"')
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(content)
 
         def _handle_report_send(self) -> None:
             if not self._has_session():

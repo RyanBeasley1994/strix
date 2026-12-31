@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
+  Download,
   AlertCircle,
   Bot,
   Mail,
@@ -409,6 +410,7 @@ export default function App() {
                   raw={run.raw}
                   finished={run.finished}
                   onOpenEmail={openEmailFromOverview}
+                  runName={activeRun}
                 />
               ) : view === "agents" && agentCount > 0 ? (
                 <AgentsTab run={run} canSteer={canSteer} />
@@ -676,6 +678,7 @@ function OverviewTab({
   raw,
   finished,
   onOpenEmail,
+  runName,
 }: {
   summary: ParsedRunSummary;
   counts: Record<VulnerabilitySeverity, number>;
@@ -684,6 +687,7 @@ function OverviewTab({
   raw: Record<string, unknown>;
   finished: boolean;
   onOpenEmail: () => void;
+  runName: string | null;
 }) {
   const sections = (
     [
@@ -713,6 +717,16 @@ function OverviewTab({
       {finished && (
         <div className="animate-card-in">
           <EmailReportCta onOpenEmail={onOpenEmail} />
+          {/* Local copy: built on this machine, no email or verification involved. */}
+          <a
+            href={`/api/report/pdf${runName ? `?run=${encodeURIComponent(runName)}` : ""}`}
+            download
+            className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-[#2a2a2a] px-3 py-1.5 text-xs font-semibold text-white transition-colors hover:bg-white/5"
+            data-testid="download-pdf"
+          >
+            <Download className="h-3.5 w-3.5" aria-hidden="true" />
+            Download PDF
+          </a>
         </div>
       )}
 
