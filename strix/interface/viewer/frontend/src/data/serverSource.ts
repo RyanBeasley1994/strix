@@ -265,6 +265,33 @@ export async function steerAgent(agentId: string, message: string): Promise<Stee
   return { ok: false, error: String(data.error ?? "unavailable") };
 }
 
+export interface ManagerFindingState {
+  /** `requested`: left for Tendril to pick up. `sent`: Tendril put it in the project manager's chat. */
+  status: "requested" | "sent";
+  requested_at: number | null;
+  sent_at: number | null;
+  project: string | null;
+}
+
+/** GET /api/findings/manager: where each finding handed to the Tendril manager stands, by finding id. */
+export async function fetchManagerStates(runName?: string | null): Promise<Record<string, ManagerFindingState>> {
+  const obj = (await getJson("/api/findings/manager" + runQuery(runName))) as {
+    findings?: Record<string, ManagerFindingState>;
+  };
+  return obj.findings ?? {};
+}
+
+/** POST /api/findings/manager: hand a finding to the Tendril manager (Tendril picks it up and sends it). */
+export async function sendFindingToManager(
+  findingId: string,
+  title: string,
+  message: string
+): Promise<{ ok: true; status: "requested" | "sent" } | { ok: false; error: string }> {
+  const { ok, data } = await postJson("/api/findings/manager", { finding_id: findingId, title, message });
+  if (ok && data.ok === true) return { ok: true, status: data.status === "sent" ? "sent" : "requested" };
+  return { ok: false, error: String(data.error ?? "unavailable") };
+}
+
 export type SubmitFeedbackResult = { ok: true } | { ok: false; error: string };
 
 /**

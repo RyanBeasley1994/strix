@@ -26,7 +26,7 @@ from pathlib import Path
 from typing import TYPE_CHECKING, Any
 from urllib.parse import parse_qs, unquote, urlencode, urlsplit
 
-from strix.core import steering
+from strix.core import manager_handoff, steering
 from strix.core.paths import run_record_path
 from strix.interface.viewer import auth
 from strix.interface.viewer.transcript import (
@@ -196,6 +196,8 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                     self._handle_feedback()
                 elif path == "/api/agents/steer":
                     self._handle_steer()
+                elif path == "/api/findings/manager":
+                    self._handle_manager_request()
                 elif path == "/api/approvals/decide":
                     self._handle_approval_decision()
                 else:
@@ -292,6 +294,8 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.OK, read_run_summary(run_dir))
             elif path == "/api/vulnerabilities":
                 self._send_json(HTTPStatus.OK, read_vulnerabilities(run_dir))
+            elif path == "/api/findings/manager":
+                self._send_json(HTTPStatus.OK, {"findings": manager_handoff.states(run_dir)})
             elif path == "/api/report":
                 self._send_json(HTTPStatus.OK, {"markdown": read_report_markdown(run_dir)})
             elif path == "/api/transcript":
@@ -480,6 +484,31 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 )
                 return
             self._send_json(HTTPStatus.OK, {"ok": True})
+
+        # A whole finding (description, impact, PoC, fix) goes to the manager, so more than a steering note.
+        _MANAGER_MESSAGE_MAX = 20000
+
+        def _handle_manager_request(self) -> None:
+            """Leaves a finding for Tendril to hand to the project manager (see manager_handoff)."""
+            if not self._has_session():
+                self._send_json(HTTPStatus.FORBIDDEN, {"error": "forbidden"})
+                return
+            body = self._read_body()
+            finding_id, title, message = body.get("finding_id"), body.get("title"), body.get("message")
+            if not manager_handoff.valid_finding_id(finding_id):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_finding_id"})
+                return
+            if (
+                not isinstance(message, str)
+                or not message.strip()
+                or len(message) > self._MANAGER_MESSAGE_MAX
+            ):
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_message"})
+                return
+            record = manager_handoff.request(
+                state.run_dir, str(finding_id), title if isinstance(title, str) else "", message
+            )
+            self._send_json(HTTPStatus.OK, {"ok": True, "status": record["status"]})
 
         def _can_steer(self) -> bool:
             """Every viewer can take a message now: in-process delivers it directly, a standalone

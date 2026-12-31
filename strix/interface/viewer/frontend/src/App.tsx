@@ -420,7 +420,7 @@ export default function App() {
                   >
                     <ArrowLeft className="w-4 h-4" /> Back to all findings
                   </button>
-                  <VulnerabilityDetail vulnerability={selected} exploitTargetAgentId={exploitTargetAgentId} finished={run?.finished ?? false} />
+                  <VulnerabilityDetail vulnerability={selected} exploitTargetAgentId={exploitTargetAgentId} finished={run?.finished ?? false} managerHandoff={canSteer ? { runName: activeRun } : undefined} />
                 </div>
               ) : (
                 <FindingsList
