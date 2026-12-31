@@ -482,11 +482,10 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
             self._send_json(HTTPStatus.OK, {"ok": True})
 
         def _can_steer(self) -> bool:
-            """In-process viewers deliver directly; a standalone viewer of a live run queues the
-            message in the run's steering inbox for the scan to pick up."""
-            if state.steer_handler is not None:
-                return True
-            return not read_run_summary(state.run_dir).get("finished", True)
+            """Every viewer can take a message now: in-process delivers it directly, a standalone
+            viewer of a live run queues it in the run's steering inbox, and a standalone viewer of a
+            finished run leaves a resume request for whatever launched the run to pick up."""
+            return True
 
         def _handle_steer(self) -> None:
             if not self._has_session():
@@ -506,12 +505,12 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.BAD_REQUEST, {"error": "invalid_message"})
                 return
             if state.steer_handler is None:
-                if not self._can_steer():
-                    # A finished run has no live scan to steer.
-                    self._send_json(HTTPStatus.FORBIDDEN, {"error": "steering_unavailable"})
-                    return
-                steering.enqueue(state.run_dir, agent_id.strip(), message)
-                self._send_json(HTTPStatus.OK, {"ok": True, "queued": True})
+                if read_run_summary(state.run_dir).get("finished", True):
+                    steering.request_resume(state.run_dir, message)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "resumeRequested": True})
+                else:
+                    steering.enqueue(state.run_dir, agent_id.strip(), message)
+                    self._send_json(HTTPStatus.OK, {"ok": True, "queued": True})
                 return
             delivered = state.steer_handler(agent_id, message)
             if delivered:

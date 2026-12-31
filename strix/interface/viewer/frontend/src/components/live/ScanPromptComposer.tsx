@@ -23,6 +23,9 @@ interface ScanPromptComposerProps {
    */
   fixedAgentId?: string;
   className?: string;
+  /** The scan has already finished: sending a message resumes it with that message as the new
+   * instruction, instead of reaching a running agent directly. */
+  finished?: boolean;
 }
 
 /**
@@ -37,6 +40,7 @@ export function ScanPromptComposer({
   agents,
   fixedAgentId,
   className,
+  finished = false,
 }: ScanPromptComposerProps) {
   const textareaRef = useRef<HTMLTextAreaElement>(null);
   const [expanded, setExpanded] = useState(false);
@@ -128,7 +132,7 @@ export function ScanPromptComposer({
     setSending(false);
     if (res.ok) {
       setValue("");
-      setFeedback(`Sent to ${name}`);
+      setFeedback(res.resumeRequested ? "Scan is restarting with this instruction" : `Sent to ${name}`);
       track("agent_steered");
     } else if (res.error === "not_delivered") {
       setFeedback("Could not reach that agent (it may have finished).");
@@ -172,7 +176,7 @@ export function ScanPromptComposer({
             <Sparkles className="h-4 w-4 text-[#666]" />
             <p className="text-sm font-medium text-white">Live prompt</p>
           </div>
-          <p className="mt-0.5 text-xs text-[#777]">Connected</p>
+          <p className="mt-0.5 text-xs text-[#777]">{finished ? "Finished \u2014 this restarts the scan" : "Connected"}</p>
         </div>
         <div className="flex shrink-0 items-center gap-2">
           {isModal ? (
@@ -248,7 +252,7 @@ export function ScanPromptComposer({
               void handleSend();
             }
           }}
-          placeholder="Send a live prompt to the running pentest…"
+          placeholder={finished ? "Resume the scan with a new instruction…" : "Send a live prompt to the running pentest…"}
           maxLength={4000}
           disabled={sending}
           className="block w-full resize-none border-0 bg-transparent p-0 text-[15px] leading-6 text-white placeholder:text-[#444] focus:outline-none disabled:opacity-60 max-h-[160px] overflow-y-auto"

@@ -13,6 +13,7 @@ import contextlib
 import json
 import logging
 import os
+import itertools
 import time
 import uuid
 from pathlib import Path
@@ -35,6 +36,10 @@ def done_dir(run_dir: Path) -> Path:
     return run_dir / "steering" / "done"
 
 
+def resume_request_path(run_dir: Path) -> Path:
+    return run_dir / "steering" / "resume_request.json"
+
+
 def _write_atomic(path: Path, payload: dict[str, Any]) -> None:
     path.parent.mkdir(parents=True, exist_ok=True)
     tmp = path.with_suffix(".tmp")
@@ -42,9 +47,24 @@ def _write_atomic(path: Path, payload: dict[str, Any]) -> None:
     os.replace(tmp, path)
 
 
+def request_resume(run_dir: Path, message: str) -> None:
+    """A message sent to a finished run: there is no live scan to queue it in, so it is left for
+    whatever launched this run (the CLI's own job runner, in coding-env) to notice and resume the
+    scan with this message as its new instruction. Overwrites any request not yet picked up."""
+    _write_atomic(resume_request_path(run_dir), {"message": message, "requested_at": time.time()})
+
+
+_sequence = itertools.count()
+
+
 def enqueue(run_dir: Path, agent_id: str, message: str) -> str:
-    """Queue a message for a live scan; returns its id."""
-    message_id = f"{int(time.time() * 1000):013d}-{uuid.uuid4().hex[:8]}"
+    """Queue a message for a live scan; returns its id.
+
+    The id leads with the millisecond timestamp so messages sort in the order they were queued, but
+    two calls in the same millisecond would tie on that alone, so a per-process counter breaks the tie
+    (the uuid suffix makes the filename unique either way, but not the ordering).
+    """
+    message_id = f"{int(time.time() * 1000):013d}-{next(_sequence):06d}-{uuid.uuid4().hex[:8]}"
     _write_atomic(
         inbox_dir(run_dir) / f"{message_id}.json",
         {"id": message_id, "agent_id": agent_id, "message": message, "queued_at": time.time()},
