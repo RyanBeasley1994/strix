@@ -164,7 +164,16 @@ def save_model_config(data_root: Path, body: Any) -> dict[str, Any]:
 # Branding
 # --------------------------------------------------------------------------- #
 
-_BRANDING_FIELDS = ("brandName", "preparedBy", "contactEmail", "contactPhone")
+_BRANDING_FIELDS = (
+    "brandName",
+    "preparedBy",
+    "contactEmail",
+    "contactPhone",
+    # Business details for the contract (name deliberately a setting: it is the
+    # legal/trading name used on authorisation documents).
+    "businessLegalName",
+    "businessAddress",
+)
 
 
 def read_branding(data_root: Path) -> dict[str, Any]:
