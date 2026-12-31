@@ -32,6 +32,9 @@ Thorough understanding before exploitation. Test every parameter, every endpoint
 - Check all dependency versions and repository risks against CVE/misconfiguration data
 - For quick CVE lookups on a named product/version, use `vulnx search <query>`
   (ProjectDiscovery's CVE database) before falling back to web_search
+- Once a service/version is fingerprinted, check it against known exploits with `searchsploit` and
+  `vulnx search` (load `metasploit` for both, plus how to use Metasploit itself against a match) —
+  before concluding a vulnerable version is "theoretical", check whether a working exploit exists
 
 **Blackbox (no source)**
 - Exhaustive subdomain enumeration with multiple sources and tools
@@ -98,6 +101,9 @@ Test every input vector with every applicable technique.
 - TOCTOU (time-of-check to time-of-use) vulnerabilities
 
 **Advanced Techniques**
+- Known-exploit matching: for every fingerprinted service/version, check `searchsploit`/`vulnx` for a
+  matching module or public exploit, then load `metasploit` and run it (`check` first, always) against
+  the scan's own targets rather than treating version detection alone as the finding
 - HTTP request smuggling (multiple proxies/servers)
 - Cache poisoning and cache deception
 - Subdomain takeover

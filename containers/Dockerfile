@@ -17,7 +17,8 @@ RUN mkdir -p /out/bin && \
     go install -v github.com/projectdiscovery/cvemap/cmd/vulnx@latest && \
     go install -v github.com/jaeles-project/gospider@latest && \
     go install -v github.com/projectdiscovery/interactsh/cmd/interactsh-client@latest && \
-    go install -v golang.org/x/vuln/cmd/govulncheck@latest
+    go install -v golang.org/x/vuln/cmd/govulncheck@latest && \
+    go install -v github.com/hahwul/dalfox/v2@latest
 
 RUN git clone --depth 1 --branch v1.8.0 https://github.com/projectdiscovery/katana.git /tmp/katana && \
     cd /tmp/katana && \
@@ -61,6 +62,8 @@ RUN apt-get update && \
     iproute2 iputils-ping netcat-traditional \
     nmap ncat ndiff \
     sqlmap nuclei subfinder naabu ffuf \
+    nikto \
+    metasploit-framework exploitdb \
     nodejs npm pipx \
     golang-go \
     libcap2-bin \
