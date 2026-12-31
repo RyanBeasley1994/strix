@@ -100,12 +100,16 @@ export function TestsPage({
           <ul className="divide-y divide-line">
             {visible.map((service) => {
               const latest = runsFor(service.key).at(-1);
+              const live =
+                latest && latest.run_name && !["done", "failed", "stopped"].includes(latest.state ?? "");
               return (
                 <li key={service.key}>
                   <button
                     type="button"
                     className="flex w-full items-center gap-3 px-4 py-3 text-left hover:bg-raised"
-                    onClick={() => setSelected(service)}
+                    onClick={() =>
+                      live && onOpenRun ? onOpenRun(latest!.run_name!) : setSelected(service)
+                    }
                   >
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm font-medium">{service.label}</span>
@@ -115,7 +119,7 @@ export function TestsPage({
                       </span>
                     </span>
                     {latest && <RunState run={latest} />}
-                    <span className="text-xs text-act-ink">Details</span>
+                    <span className="text-xs text-act-ink">{live ? "Watch live" : "Details"}</span>
                   </button>
                 </li>
               );

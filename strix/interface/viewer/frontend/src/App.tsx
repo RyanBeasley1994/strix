@@ -297,14 +297,16 @@ export default function App() {
     userSetView("history");
   }, [refreshRuns, userSetView]);
 
-  // The service-workflow views (Clients, Ask Strix) link into a run the same way
-  // the Past-runs switcher does: select it and land on its overview.
+  // Opening a scan from the workspace (a test, Tools, Ask, Live agents) drops
+  // you straight into the live agent view so you watch the agent work and
+  // think, like the old run dashboard. selectRun leaves the per-run default
+  // guard reset, so a finished run is corrected to overview by the effect above.
   const openRunFromWorkflow = useCallback(
     (name: string) => {
       selectRun(name);
-      userSetView("overview");
+      setView("agents");
     },
-    [selectRun, userSetView]
+    [selectRun]
   );
 
   const onForget = useCallback(async () => {
