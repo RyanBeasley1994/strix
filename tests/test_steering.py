@@ -48,3 +48,13 @@ def test_messages_arrive_in_order_and_junk_is_dropped(tmp_path):
     coord = FakeCoordinator({"root"})
     assert asyncio.run(steering.deliver_pending(tmp_path, coord)) == 2
     assert [m["content"] for _, m in coord.sent] == ["first", "second"]
+
+
+def test_request_resume_writes_a_file_the_runner_can_pick_up(tmp_path):
+    steering.request_resume(tmp_path, "go deeper on the admin panel")
+    saved = json.loads(steering.resume_request_path(tmp_path).read_text())
+    assert saved["message"] == "go deeper on the admin panel"
+    assert "requested_at" in saved
+    # A later request overwrites rather than piling up: only one resume makes sense at a time.
+    steering.request_resume(tmp_path, "actually focus on the API")
+    assert json.loads(steering.resume_request_path(tmp_path).read_text())["message"] == "actually focus on the API"

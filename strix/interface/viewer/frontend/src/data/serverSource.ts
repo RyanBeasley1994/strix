@@ -247,7 +247,7 @@ export interface Capabilities {
   can_steer: boolean;
 }
 
-export type SteerResult = { ok: true } | { ok: false; error: string };
+export type SteerResult = { ok: true; resumeRequested?: boolean } | { ok: false; error: string };
 
 /** GET /api/capabilities. can_steer is true only inside a live in-TUI scan. */
 export async function fetchCapabilities(): Promise<Capabilities> {
@@ -261,7 +261,7 @@ export async function steerAgent(agentId: string, message: string): Promise<Stee
     agent_id: agentId,
     message,
   });
-  if (ok && data.ok === true) return { ok: true };
+  if (ok && data.ok === true) return { ok: true, resumeRequested: data.resumeRequested === true };
   return { ok: false, error: String(data.error ?? "unavailable") };
 }
 

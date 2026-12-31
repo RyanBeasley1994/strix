@@ -171,9 +171,10 @@ export default function App() {
   const selected = run?.vulnerabilities.find((v) => v.id === selectedId) ?? null;
   const agentCount = run?.transcript.agents.length ?? 0;
   // The root agent is who the Exploit button steers: whichever agent has no parent, or the
-  // first in the roster if that is ever ambiguous. Only offered while the run is live and steerable.
+  // first in the roster if that is ever ambiguous. On a finished run there is no live agent left,
+  // but the id still labels a resume request so the scan's own root agent gets it back.
   const rootAgentId = run?.transcript.agents.find((a) => !a.parent_id)?.id ?? run?.transcript.agents[0]?.id ?? null;
-  const exploitTargetAgentId = canSteer && run && !run.finished ? rootAgentId : null;
+  const exploitTargetAgentId = canSteer && run ? rootAgentId : null;
   const verified = auth?.verified === true;
 
   // The run's persisted MCP roster (from run.json via /api/run), plus the set of
@@ -419,7 +420,7 @@ export default function App() {
                   >
                     <ArrowLeft className="w-4 h-4" /> Back to all findings
                   </button>
-                  <VulnerabilityDetail vulnerability={selected} exploitTargetAgentId={exploitTargetAgentId} />
+                  <VulnerabilityDetail vulnerability={selected} exploitTargetAgentId={exploitTargetAgentId} finished={run?.finished ?? false} />
                 </div>
               ) : (
                 <FindingsList
@@ -789,8 +790,10 @@ function AgentsTab({ run, canSteer }: { run: LoadedRun; canSteer: boolean }) {
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const selectedAgent = selectedId ? (agents.find((a) => a.id === selectedId) ?? null) : null;
 
-  // Live steering is only possible in-process (canSteer) while the scan runs.
-  const steerable = canSteer && !run.finished;
+  // canSteer is true whenever there is a way to deliver a message: in-process it reaches a live
+  // agent directly, a standalone viewer of a live run queues it, and a standalone viewer of a
+  // finished run leaves a resume request (see ScanPromptComposer's own finished handling).
+  const steerable = canSteer;
 
   return (
     <div className="space-y-5">
@@ -818,7 +821,7 @@ function AgentsTab({ run, canSteer }: { run: LoadedRun; canSteer: boolean }) {
       </div>
 
       {/* Live steering: only in-process while the scan runs. Otherwise omitted. */}
-      {steerable && <ScanPromptComposer agents={agents} />}
+      {steerable && <ScanPromptComposer agents={agents} finished={run.finished} />}
 
       {/* Re-run always routes to Strix Cloud. */}
       <div className="rounded-xl border border-[#222] bg-[rgba(255,255,255,0.02)] p-5">
