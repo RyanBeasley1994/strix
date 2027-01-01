@@ -365,6 +365,51 @@ def set_status(data_root: Path, client_id: str, contract_id: str, status: str) -
     return record
 
 
+def update_draft(
+    data_root: Path, client_id: str, contract_id: str, body: Any
+) -> dict[str, Any]:
+    """Edit a draft in place. A signed/sent/expired contract is not edited here:
+    changing its scope must make a new version (``new_version``)."""
+    record = get_contract(data_root, client_id, contract_id)
+    if record is None:
+        raise ContractError("unknown contract")
+    if record.get("status") != "draft":
+        raise ContractError("create a new version to change a contract that is not a draft")
+    data = validate_contract(body)
+    record.update(data)
+    record["updatedAt"] = int(time.time())
+    _write_json(contract_path(data_root, client_id, contract_id), record)
+    return record
+
+
+_MAX_SIGNED_PDF = 20 * 1024 * 1024
+
+
+def save_signed_pdf(
+    data_root: Path, client_id: str, contract_id: str, content_b64: Any
+) -> dict[str, Any]:
+    """Store the uploaded signed PDF and flip the contract to signed."""
+    import base64
+    import binascii
+
+    if get_contract(data_root, client_id, contract_id) is None:
+        raise ContractError("unknown contract")
+    if not isinstance(content_b64, str) or not content_b64.strip():
+        raise ContractError("no signed PDF supplied")
+    try:
+        raw = base64.b64decode(content_b64.split(",", 1)[-1], validate=True)
+    except (binascii.Error, ValueError) as exc:
+        raise ContractError("the signed PDF is not valid base64") from exc
+    if len(raw) > _MAX_SIGNED_PDF:
+        raise ContractError("the signed PDF must be at most 20 MB")
+    if not raw.startswith(b"%PDF"):
+        raise ContractError("the signed file must be a PDF")
+    path = signed_pdf_path(data_root, client_id, contract_id)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_bytes(raw)
+    return mark_signed(data_root, client_id, contract_id)
+
+
 def mark_signed(data_root: Path, client_id: str, contract_id: str) -> dict[str, Any]:
     """Flip to signed once the signed PDF is present on disk."""
     record = get_contract(data_root, client_id, contract_id)

@@ -37,6 +37,7 @@ from strix.interface.viewer import (
     auth,
     catalog,
     clients,
+    contracts,
     engagements,
     settings,
     tools_runner,
@@ -165,6 +166,7 @@ MAX_JSON_BODY = 2 * 1024 * 1024
 MAX_UPLOAD_BODY = 40 * 1024 * 1024
 _UPLOAD_ROUTE = re.compile(
     r"^/api/clients/[A-Za-z0-9_-]{1,64}/agreement/file$"
+    r"|^/api/clients/[A-Za-z0-9_-]{1,64}/contracts/[A-Za-z0-9_-]{1,64}/signed-file$"
     r"|^/api/engagements/[A-Za-z0-9_-]{1,64}/services/[A-Za-z0-9_-]{1,64}/artifacts$"
 )
 
@@ -650,6 +652,13 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 self._send_client(data_root, parts[2])
             elif parts[1:2] == ["clients"] and parts[3:] == ["agreement", "file"]:
                 self._serve_agreement_file(data_root, parts[2])
+            elif (
+                parts[1:2] == ["clients"]
+                and len(parts) == 6
+                and parts[3] == "contracts"
+                and parts[5] in ("draft.pdf", "signed.pdf")
+            ):
+                self._serve_contract_pdf(data_root, parts[2], parts[4], signed=parts[5] == "signed.pdf")
             elif len(parts) >= 3 and parts[1] == "engagements":
                 self._engagement_get(data_root, parts, query)
             else:
@@ -688,6 +697,34 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 "Content-Disposition",
                 f"attachment; filename=\"{ascii_name}\"; filename*=UTF-8''{quote(name)}",
             )
+            self.send_header("X-Content-Type-Options", "nosniff")
+            self.send_header("Cache-Control", "no-store")
+            self.end_headers()
+            self.wfile.write(content)
+
+        def _serve_contract_pdf(
+            self, data_root: Path, client_id: str, contract_id: str, *, signed: bool
+        ) -> None:
+            contract = contracts.get_contract(data_root, client_id, contract_id)
+            if contract is None:
+                self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown contract"})
+                return
+            if signed:
+                path = contracts.signed_pdf_path(data_root, client_id, contract_id)
+                if not path.is_file():
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "no signed pdf"})
+                    return
+                content = path.read_bytes()
+                name = f"contract-signed-v{contract.get('version', 1)}.pdf"
+            else:
+                from strix.interface.viewer.contract_pdf import generate_contract_pdf
+
+                content = generate_contract_pdf(contract, data_root)
+                name = f"contract-draft-v{contract.get('version', 1)}.pdf"
+            self.send_response(HTTPStatus.OK)
+            self.send_header("Content-Type", "application/pdf")
+            self.send_header("Content-Length", str(len(content)))
+            self.send_header("Content-Disposition", f'attachment; filename="{name}"')
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Cache-Control", "no-store")
             self.end_headers()
@@ -828,6 +865,7 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                     "agreementFile": clients.public_agreement_file(
                         clients.current_agreement_file(data_root, client_id)
                     ),
+                    "contracts": contracts.list_contracts(data_root, client_id),
                     "engagements": engagements.list_engagements(data_root, client_id),
                     "runs": engagements.runs_for_client(data_root, client_id),
                 },
@@ -974,6 +1012,9 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 )
                 self._send_json(HTTPStatus.OK, {"ok": True, "agreementFile": meta})
                 return
+            if action and action[0] == "contracts":
+                self._contract_action(data_root, client_id, action[1:], body)
+                return
             if action == ["engagements"]:
                 record = engagements.create_engagement(
                     data_root,
@@ -990,6 +1031,52 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 self._send_json(HTTPStatus.OK, {"engagement": record})
                 return
             self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
+
+        def _contract_action(
+            self, data_root: Path, client_id: str, rest: list[str], body: dict[str, Any]
+        ) -> None:
+            # POST /api/clients/<id>/contracts              -> create (draft v1)
+            #      .../contracts/<cid>                      -> edit a draft in place
+            #      .../contracts/<cid>/version              -> new draft version
+            #      .../contracts/<cid>/status   {status}    -> draft|sent|expired
+            #      .../contracts/<cid>/signed-file {...}    -> upload signed PDF, sign
+            try:
+                if not rest:
+                    record = contracts.create_contract(data_root, client_id, body)
+                    audit.record_for_client(
+                        data_root, client_id, f"Contract drafted (v{record['version']})"
+                    )
+                elif len(rest) == 1:
+                    record = contracts.update_draft(data_root, client_id, rest[0], body)
+                    audit.record_for_client(
+                        data_root, client_id, f"Contract draft edited (v{record['version']})"
+                    )
+                elif rest[1] == "version":
+                    record = contracts.new_version(data_root, client_id, rest[0], body)
+                    audit.record_for_client(
+                        data_root, client_id, f"Contract new version (v{record['version']})"
+                    )
+                elif rest[1] == "status":
+                    record = contracts.set_status(
+                        data_root, client_id, rest[0], str(body.get("status") or "")
+                    )
+                    audit.record_for_client(
+                        data_root, client_id, f"Contract marked {record['status']} (v{record['version']})"
+                    )
+                elif rest[1] == "signed-file":
+                    record = contracts.save_signed_pdf(
+                        data_root, client_id, rest[0], body.get("contentBase64")
+                    )
+                    audit.record_for_client(
+                        data_root, client_id, f"Signed contract uploaded (v{record['version']})"
+                    )
+                else:
+                    self._send_json(HTTPStatus.NOT_FOUND, {"error": "unknown endpoint"})
+                    return
+            except contracts.ContractError as exc:
+                self._send_json(HTTPStatus.BAD_REQUEST, {"error": str(exc)})
+                return
+            self._send_json(HTTPStatus.OK, {"contract": record})
 
         def _engagement_action(
             self, data_root: Path, engagement_id: str, action: list[str], body: dict[str, Any]
