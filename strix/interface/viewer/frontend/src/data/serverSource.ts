@@ -486,10 +486,77 @@ export interface Engagement {
   demoTarget?: string;
 }
 
+export type ContractStatus = "draft" | "sent" | "signed" | "expired";
+
+export interface ContractParty {
+  name: string;
+  role: string;
+  email: string;
+  phone: string;
+}
+
+export interface ContractScope {
+  domains: string[];
+  urls: string[];
+  ipRanges: string[];
+  apps: string[];
+  apis: string[];
+}
+
+export interface Contract {
+  id: string;
+  groupId: string;
+  version: number;
+  clientId: string;
+  status: ContractStatus;
+  createdAt: number;
+  updatedAt: number;
+  signedAt: number | null;
+  client: {
+    legalName: string;
+    companyNumber: string;
+    address: string;
+    signatoryName: string;
+    signatoryRole: string;
+    signatoryEmail: string;
+  };
+  business: { name: string; address: string; contact: string; contactEmail: string };
+  inScope: ContractScope;
+  outOfScope: { systems: string[]; actions: string[] };
+  thirdParties: {
+    name: string;
+    service: string;
+    permissionNeeded: boolean;
+    permissionObtained: boolean;
+  }[];
+  testTypes: string[];
+  schedule: {
+    start?: number;
+    end?: number;
+    hoursStart?: string;
+    hoursEnd?: string;
+    timezone?: string;
+  };
+  testAccounts: { label: string; role: string }[];
+  emergencyContacts: { client: ContractParty; us: ContractParty };
+  aiProviders: string[];
+  commercials: {
+    price: string;
+    paymentTerms: string;
+    deliverables: string[];
+    retestIncluded: boolean;
+  };
+  notes: string;
+}
+
+/** What the form sends: any subset of a contract's editable fields. */
+export type ContractInput = Record<string, unknown>;
+
 export interface ClientDetail {
   client: Client;
   agreement: Agreement | null;
   agreementFile?: AgreementFile | null;
+  contracts: Contract[];
   engagements: Engagement[];
   runs: ScanRun[];
 }
@@ -571,6 +638,67 @@ export async function uploadAgreementFile(
   });
   return okPost(agreementFileUrl(clientId), {
     filename: file.name,
+    contentBase64: dataUrl.slice(dataUrl.indexOf(",") + 1),
+  });
+}
+
+// --- Contracts ------------------------------------------------------------ //
+
+function contractsBase(clientId: string): string {
+  return `/api/clients/${encodeURIComponent(clientId)}/contracts`;
+}
+
+export async function createContract(
+  clientId: string,
+  body: ContractInput
+): Promise<ApiResult<{ contract: Contract }>> {
+  return okPost(contractsBase(clientId), body);
+}
+
+export async function updateContractDraft(
+  clientId: string,
+  contractId: string,
+  body: ContractInput
+): Promise<ApiResult<{ contract: Contract }>> {
+  return okPost(`${contractsBase(clientId)}/${encodeURIComponent(contractId)}`, body);
+}
+
+export async function newContractVersion(
+  clientId: string,
+  contractId: string,
+  body: ContractInput
+): Promise<ApiResult<{ contract: Contract }>> {
+  return okPost(`${contractsBase(clientId)}/${encodeURIComponent(contractId)}/version`, body);
+}
+
+export async function setContractStatus(
+  clientId: string,
+  contractId: string,
+  status: ContractStatus
+): Promise<ApiResult<{ contract: Contract }>> {
+  return okPost(`${contractsBase(clientId)}/${encodeURIComponent(contractId)}/status`, { status });
+}
+
+export function contractDraftPdfUrl(clientId: string, contractId: string): string {
+  return `${contractsBase(clientId)}/${encodeURIComponent(contractId)}/draft.pdf`;
+}
+
+export function contractSignedPdfUrl(clientId: string, contractId: string): string {
+  return `${contractsBase(clientId)}/${encodeURIComponent(contractId)}/signed.pdf`;
+}
+
+export async function uploadSignedContract(
+  clientId: string,
+  contractId: string,
+  file: File
+): Promise<ApiResult<{ contract: Contract }>> {
+  const dataUrl = await new Promise<string>((resolve, reject) => {
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result ?? ""));
+    reader.onerror = () => reject(new Error("Could not read that file."));
+    reader.readAsDataURL(file);
+  });
+  return okPost(`${contractsBase(clientId)}/${encodeURIComponent(contractId)}/signed-file`, {
     contentBase64: dataUrl.slice(dataUrl.indexOf(",") + 1),
   });
 }

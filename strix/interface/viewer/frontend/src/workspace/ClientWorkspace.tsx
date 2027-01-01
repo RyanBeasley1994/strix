@@ -22,6 +22,7 @@ import { AuditPage } from "./AuditPage";
 import { FindingsPage } from "./FindingsPage";
 import { FixesPage } from "./FixesPage";
 import { ReportsPage } from "./ReportsPage";
+import { ContractsPage } from "./ContractsPage";
 import { ScopePage } from "./ScopePage";
 import { TestsPage } from "./TestsPage";
 import { ToolsPage } from "./ToolsPage";
@@ -48,7 +49,8 @@ const NAV_GROUPS: { heading: string; items: NavItem[] }[] = [
     heading: "Pentest",
     items: [
       { page: "overview", label: "Overview", icon: <Activity className="h-4 w-4" /> },
-      { page: "scope", label: "Scope & agreement", icon: <ShieldCheck className="h-4 w-4" /> },
+      { page: "contracts", label: "Contracts & scope", icon: <ScrollText className="h-4 w-4" /> },
+      { page: "scope", label: "Technique & data rules", icon: <ShieldCheck className="h-4 w-4" /> },
     ],
   },
   {
@@ -207,6 +209,8 @@ function PageBody({
   switch (page) {
     case "overview":
       return <Overview detail={detail} engagement={engagement} />;
+    case "contracts":
+      return <ContractsPage clientId={clientId} engagementId={eid} />;
     case "scope":
       return <ScopePage clientId={clientId} engagementId={eid} />;
     case "tests":

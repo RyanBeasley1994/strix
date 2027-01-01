@@ -24,7 +24,7 @@ import uuid
 from pathlib import Path
 from typing import Any
 
-from strix.interface.viewer import clients
+from strix.interface.viewer import clients, settings
 
 
 STATUSES = ("draft", "sent", "signed", "expired")
@@ -304,11 +304,29 @@ def get_contract(data_root: Path, client_id: str, contract_id: str) -> dict[str,
     return record if isinstance(record, dict) else None
 
 
+def _prefill_business(data: dict[str, Any], data_root: Path) -> None:
+    """Fill the Tester's business details from settings where the form left them
+    blank, so a contract starts prefilled with who you are."""
+    branding = settings.read_branding(data_root)
+    business = data.get("business") or {}
+    defaults = {
+        "name": branding.get("businessLegalName") or branding.get("brandName") or "",
+        "address": branding.get("businessAddress") or "",
+        "contact": branding.get("preparedBy") or "",
+        "contactEmail": branding.get("contactEmail") or "",
+    }
+    for key, value in defaults.items():
+        if not business.get(key) and value:
+            business[key] = value
+    data["business"] = business
+
+
 def create_contract(data_root: Path, client_id: str, body: Any) -> dict[str, Any]:
     """Create version 1 of a new contract (status draft)."""
     if clients.get_client(data_root, client_id) is None:
         raise ContractError("unknown client")
     data = validate_contract(body)
+    _prefill_business(data, data_root)
     now = int(time.time())
     record = {
         **data,
