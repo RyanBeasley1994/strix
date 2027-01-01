@@ -464,6 +464,34 @@ def recover_orphans(data_root: Path) -> None:
 # --------------------------------------------------------------------------- #
 
 
+def _egress_enabled() -> bool:
+    return os.environ.get("STRIX_EGRESS_PROXY", "").strip().lower() not in ("", "0", "false", "no")
+
+
+def _maybe_start_egress(roe: dict | None, uses_web: bool, env: dict) -> Any:
+    """Start a per-scan forced egress proxy and point the sandbox at it, when
+    enabled. Returns the server (to shut down) or None. Only for a web scan that
+    carries an in-scope allowlist; a scan with no allowlist is left to the
+    sandbox network's own isolation. Imported lazily to avoid an import cycle."""
+    if not (_egress_enabled() and uses_web and isinstance(roe, dict)):
+        return None
+    from strix.interface.viewer import egress
+
+    domains, nets = egress.allowlist(roe)
+    if not domains and not nets:
+        return None
+    server, port = egress.serve_proxy(roe, host="0.0.0.0")
+    # The address the sandbox container reaches the host on (docker bridge
+    # gateway by default); configurable per host.
+    proxy_host = os.environ.get("STRIX_EGRESS_PROXY_HOST", "172.17.0.1")
+    url = f"http://{proxy_host}:{port}"
+    for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+        env[name] = url
+    env["NO_PROXY"] = ""
+    env["no_proxy"] = ""
+    return server
+
+
 def run_job(data_root: Path, job_id: str) -> None:
     job_path = jobs_dir(data_root) / f"{job_id}.json"
     run_dir = runs_dir(data_root) / job_id
@@ -490,6 +518,13 @@ def run_job(data_root: Path, job_id: str) -> None:
     env.setdefault("STRIX_ACTION_APPROVAL_MODE", "ask")
     env.setdefault("STRIX_ACTION_APPROVAL_ON_TIMEOUT", "block")
 
+    # Opt-in network egress allowlist: force the sandbox's web traffic through a
+    # per-scan proxy that allows only the contract's in-scope hosts. Off by
+    # default (STRIX_EGRESS_PROXY unset); enabled on the deployment host where the
+    # sandbox network makes the proxy the sandbox's only route out. See
+    # docs/egress-allowlist.md.
+    proxy_server = _maybe_start_egress(roe, uses_web, env)
+
     work = str(data_root / "work")
     os.makedirs(work, exist_ok=True)
     before = run_names()
@@ -504,47 +539,51 @@ def run_job(data_root: Path, job_id: str) -> None:
     )
     cancel_path = jobs_dir(data_root) / f"{job_id}.cancel"
     state, detail = "done", None
-    with (run_dir / "log.txt").open("ab") as log:
-        proc = subprocess.Popen(  # noqa: S603,S607 - fixed argv, trusted strix binary
-            ["strix", "-n", *args],
-            cwd=work,
-            env=env,
-            stdout=log,
-            stderr=subprocess.STDOUT,
-            start_new_session=True,
+    try:
+        with (run_dir / "log.txt").open("ab") as log:
+            proc = subprocess.Popen(  # noqa: S603,S607 - fixed argv, trusted strix binary
+                ["strix", "-n", *args],
+                cwd=work,
+                env=env,
+                stdout=log,
+                stderr=subprocess.STDOUT,
+                start_new_session=True,
+            )
+            deadline = time.time() + minutes * 60
+            named = bool(job.get("resume"))
+            if named:
+                write_status(run_dir, strixRun=job["resume"])
+            while proc.poll() is None:
+                if not named:
+                    fresh = sorted(run_names() - before)
+                    if fresh:
+                        named = True
+                        write_status(run_dir, strixRun=fresh[-1])
+                if cancel_path.exists():
+                    state = "stopped"
+                elif time.time() > deadline:
+                    state, detail = "stopped", f"time limit of {minutes} minutes reached"
+                elif window_end is not None and time.time() > window_end:
+                    state, detail = "stopped", "the client's agreed testing window ended"
+                if state == "stopped":
+                    _terminate(proc)
+                    break
+                time.sleep(2)
+            code = proc.wait()
+        if state == "done" and code not in (0, 2):
+            state, detail = "failed", f"strix exited with code {code}"
+        write_status(
+            run_dir,
+            state=state,
+            exitCode=code,
+            foundIssues=(code == 2),
+            finishedAt=int(time.time()),
+            error=detail,
         )
-        deadline = time.time() + minutes * 60
-        named = bool(job.get("resume"))
-        if named:
-            write_status(run_dir, strixRun=job["resume"])
-        while proc.poll() is None:
-            if not named:
-                fresh = sorted(run_names() - before)
-                if fresh:
-                    named = True
-                    write_status(run_dir, strixRun=fresh[-1])
-            if cancel_path.exists():
-                state = "stopped"
-            elif time.time() > deadline:
-                state, detail = "stopped", f"time limit of {minutes} minutes reached"
-            elif window_end is not None and time.time() > window_end:
-                state, detail = "stopped", "the client's agreed testing window ended"
-            if state == "stopped":
-                _terminate(proc)
-                break
-            time.sleep(2)
-        code = proc.wait()
-    if state == "done" and code not in (0, 2):
-        state, detail = "failed", f"strix exited with code {code}"
-    write_status(
-        run_dir,
-        state=state,
-        exitCode=code,
-        foundIssues=(code == 2),
-        finishedAt=int(time.time()),
-        error=detail,
-    )
-    os.replace(job_path, str(job_path) + ".done")
+        os.replace(job_path, str(job_path) + ".done")
+    finally:
+        if proxy_server is not None:
+            proxy_server.shutdown()
 
 
 def _terminate(proc: subprocess.Popen[bytes]) -> None:

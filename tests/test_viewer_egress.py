@@ -55,6 +55,43 @@ def test_empty_allowlist_refuses_everything() -> None:
     assert egress.decide("anything", {}, resolve=_fixed({})) is False
 
 
+def test_runner_injects_proxy_env_only_when_enabled(monkeypatch) -> None:
+    from strix.interface.viewer import scan_runner as sr
+
+    roe = {"inScope": ["app.example.com"]}
+
+    # Disabled (default): no proxy, no env change.
+    monkeypatch.delenv("STRIX_EGRESS_PROXY", raising=False)
+    env: dict = {}
+    assert sr._maybe_start_egress(roe, True, env) is None
+    assert "HTTP_PROXY" not in env
+
+    # A code-only scan is never proxied, even when enabled.
+    monkeypatch.setenv("STRIX_EGRESS_PROXY", "1")
+    env = {}
+    assert sr._maybe_start_egress(roe, False, env) is None
+    assert "HTTP_PROXY" not in env
+
+    # A web scan with no allowlist is left to network isolation.
+    env = {}
+    assert sr._maybe_start_egress({"inScope": []}, True, env) is None
+    assert "HTTP_PROXY" not in env
+
+    # Enabled web scan with an allowlist: a proxy starts and the sandbox env
+    # points at it on every proxy variable.
+    monkeypatch.setenv("STRIX_EGRESS_PROXY_HOST", "10.9.8.7")
+    env = {}
+    server = sr._maybe_start_egress(roe, True, env)
+    try:
+        assert server is not None
+        for name in ("HTTP_PROXY", "HTTPS_PROXY", "http_proxy", "https_proxy"):
+            assert env[name].startswith("http://10.9.8.7:")
+        assert env["NO_PROXY"] == ""
+    finally:
+        if server is not None:
+            server.shutdown()
+
+
 def test_redirect_target_is_checked_the_same_way() -> None:
     # A 302 to an off-list host is refused because the proxy re-runs the same
     # decision on the redirect's Location host.

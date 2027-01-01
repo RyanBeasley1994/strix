@@ -22,30 +22,38 @@ Unit tests (`tests/test_viewer_egress.py`) cover the decision, including the
 DNS-rebind refusal and redirect-equivalence, with an injected resolver (no
 network). The socket-serving path is integration-tested on the host, below.
 
-## What remains — wiring on the Linux host (the Latitude), with Docker
+## What is wired in the runner (opt-in, off by default)
 
-This is deliberately not switched on in `scan_runner.run_job` yet: a proxy that
-is misconfigured (unreachable, or bypassable) would either break every scan or
-give false assurance. It must be wired and verified where the sandbox network
-actually exists.
+`scan_runner.run_job` now starts a per-scan forced proxy and points the sandbox
+at it — but only when `STRIX_EGRESS_PROXY` is set, and only for a web scan that
+carries an in-scope allowlist (`_maybe_start_egress`). It is off by default
+because, without the network isolation in step 3 below, a proxy that is
+unreachable would break every scan and a sandbox with its own route out would
+make the proxy pointless. Enable it on the host once the isolation is in place.
 
-1. **One forced proxy per scan.** In `run_job`, for a web scan that carries an
-   in-scope allowlist, call `egress.serve_proxy(roe)` and pass the sandbox:
-   `HTTP_PROXY` / `HTTPS_PROXY` = the proxy's address on the sandbox network, and
-   `NO_PROXY` empty. Stop the proxy when the scan ends.
-2. **Reachable from the sandbox, nowhere else.** Bind the proxy to the address the
-   sandbox network can reach (the docker bridge gateway for that network), not
-   `127.0.0.1` of the host.
-3. **No other route out.** The sandbox must have no direct egress, so the proxy is
+- `STRIX_EGRESS_PROXY` — set (to `1`) to turn the proxy on.
+- `STRIX_EGRESS_PROXY_HOST` — the address the sandbox container reaches the host
+  on (default `172.17.0.1`, the docker bridge gateway). The proxy binds
+  `0.0.0.0`; the sandbox's `HTTP_PROXY`/`HTTPS_PROXY` are set to this host:port.
+
+The proxy is stopped when the scan ends (a `finally` in `run_job`).
+
+## What remains — on the Linux host (the Latitude), with Docker
+
+1. **Reachable from the sandbox, nowhere else.** Confirm `STRIX_EGRESS_PROXY_HOST`
+   is the gateway the sandbox network actually reaches; the proxy already binds
+   `0.0.0.0` and is passed per scan.
+2. **No other route out.** The sandbox must have no direct egress, so the proxy is
    its only path. Either:
    - an internal docker network plus the proxy as the one gateway with outbound
      access, or
    - a `DOCKER-USER` iptables rule that drops the sandbox's outbound traffic
      except to the proxy. (This replaces the public-internet firewall coding-env
      set up on `strix-web`.)
-4. **Respect the existing split.** A code-only scan stays on the no-egress network
-   (`NET_CODE`); only web scans get the proxy.
-5. **Log blocked attempts** to the run's log, so an out-of-scope attempt is
+3. **Respect the existing split.** A code-only scan stays on the no-egress network
+   (`NET_CODE`); only web scans get the proxy (the runner already skips non-web
+   scans).
+4. **Log blocked attempts** to the run's log, so an out-of-scope attempt is
    visible in the report and audit.
 
 ## Verify on the host
