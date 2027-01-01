@@ -1774,6 +1774,14 @@ def serve(
     thread = threading.Thread(target=httpd.serve_forever, name="strix-viewer", daemon=True)
     thread.start()
 
+    # Standalone Strix runs the scan queue in-process (opt-in via STRIX_RUN_SCANS),
+    # so one command serves the dashboard and launches scans. Off by default, so a
+    # deployment with its own runner (coding-env) never double-consumes the queue.
+    if os.environ.get("STRIX_RUN_SCANS", "").strip().lower() not in ("", "0", "false", "no"):
+        from strix.interface.viewer import scan_runner
+
+        scan_runner.start_background(state.data_root)
+
     if open_browser:
         _open_browser(authorized_url(url, state.session_token))
 
