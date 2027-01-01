@@ -123,6 +123,24 @@ def test_gate_blocks_client_scan_until_signed_then_supplies_scope(tmp_path: Path
     assert roe["contractVersion"] == 1
 
 
+def test_scan_run_records_the_contract_version(
+    tmp_path: Path, monkeypatch: pytest.MonkeyPatch
+) -> None:
+    monkeypatch.setattr(engagements, "write_job", lambda _root, _job: "job-x")
+    monkeypatch.setattr(engagements, "poll_for_run_name", lambda *_a, **_k: None)
+    cid = _client(tmp_path)
+    contract = contracts.create_contract(tmp_path, cid, {"inScope": {"domains": ["acme.test"]}})
+    contracts.signed_pdf_path(tmp_path, cid, contract["id"]).write_bytes(b"%PDF")
+    contracts.mark_signed(tmp_path, cid, contract["id"])
+    engagement = engagements.create_engagement(tmp_path, cid)
+    engagement = engagements.start_service(
+        tmp_path, engagement, "web_app_pentest",
+        target_value="https://app.acme.test", confirmed_owner=True,
+    )
+    scan = engagement["scanRuns"][-1]
+    assert scan["contractVersion"] == 1 and scan["contractId"] == contract["id"]
+
+
 def test_contract_never_stores_credentials(tmp_path: Path) -> None:
     cid = _client(tmp_path)
     body = _body()

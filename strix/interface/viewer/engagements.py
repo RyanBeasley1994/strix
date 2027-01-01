@@ -561,6 +561,11 @@ def start_service(
         "target_kind": svc.scan.target_kind,
         "target_value": str(target_value).strip(),
     }
+    # Record which signed contract version authorised this scan, so the audit log
+    # and reports show what was tested under which contract.
+    if isinstance(roe, dict) and roe.get("contractVersion") is not None:
+        scan_run["contractVersion"] = roe.get("contractVersion")
+        scan_run["contractId"] = roe.get("contractId")
     engagement.setdefault("scanRuns", []).append(scan_run)
     save_engagement(data_root, engagement)
     return engagement

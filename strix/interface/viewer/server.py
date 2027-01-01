@@ -1184,6 +1184,8 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                         # The operator's real-world authorization attestation for
                         # a connector/on-site service, recorded with the launch.
                         "confirmedAuthorized": body.get("confirmedAuthorized") is True,
+                        # Which signed contract version authorised this scan.
+                        "contractVersion": scan.get("contractVersion"),
                     },
                     service_key=scan.get("service_key"),
                 )
