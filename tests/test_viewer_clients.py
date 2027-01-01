@@ -9,7 +9,7 @@ from pathlib import Path
 
 import pytest
 
-from strix.interface.viewer import catalog, clients, engagements
+from strix.interface.viewer import catalog, clients, contracts, engagements
 
 
 # --------------------------------------------------------------------------- #
@@ -131,6 +131,11 @@ def test_pentest_is_not_gated_by_a_package(tmp_path: Path, monkeypatch: pytest.M
     assert engagement["package"] == engagements.DEFAULT_PACKAGE
     every = {s.key for s in catalog.all_services()}
     assert {s.key for s in catalog.engagement_services()} == every
+
+    # A signed contract is required before any client scan launches.
+    contract = contracts.create_contract(tmp_path, client["id"], {"inScope": {"domains": ["acme.test"]}})
+    contracts.signed_pdf_path(tmp_path, client["id"], contract["id"]).write_bytes(b"%PDF")
+    contracts.mark_signed(tmp_path, client["id"], contract["id"])
 
     # Even a legacy "check" engagement can launch a service outside that tier.
     legacy = engagements.create_engagement(tmp_path, client["id"], "check")

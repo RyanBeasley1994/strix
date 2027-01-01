@@ -53,7 +53,7 @@ import uuid
 from typing import TYPE_CHECKING, Any
 
 from strix.core.paths import run_record_path
-from strix.interface.viewer import catalog, clients, tools_runner
+from strix.interface.viewer import catalog, clients, contracts, tools_runner
 from strix.interface.viewer.transcript import read_vulnerabilities, severity_counts
 
 
@@ -457,6 +457,25 @@ def auth_instruction(accounts: Any) -> str:
     return header + "\n\n" + "\n".join(rendered) + "\n\n" + footer
 
 
+def contract_gated_roe(
+    data_root: Path, client_id: str | None, base_roe: Any, *, demo: bool
+) -> Any:
+    """Gate a client scan on a signed contract and return the RoE to run under.
+
+    A client scan only launches under a signed contract, inside its dates and
+    hours; the contract's scope is overlaid on the agreement's RoE. The runner
+    re-enforces all of this (window, hours, in-scope allowlist) as the authority.
+    Demo/practice runs and unscoped ad-hoc runs (no client) are exempt.
+    """
+    if demo or not client_id:
+        return base_roe
+    contract = contracts.active_signed(data_root, client_id)
+    ok, reason = contracts.signed_active(contract)
+    if not ok:
+        raise ValueError(f"cannot launch: {reason}; a signed, in-window contract is required")
+    return contracts.merged_roe(base_roe, contract)
+
+
 def start_service(
     data_root: Path,
     engagement: dict[str, Any],
@@ -514,6 +533,7 @@ def start_service(
     if auth_section:
         instruction = f"{instruction}\n\n{auth_section}"
     demo = bool(engagement.get("demo"))
+    roe = contract_gated_roe(data_root, engagement.get("clientId"), engagement.get("roe"), demo=demo)
     job = build_job(
         target_kind=svc.scan.target_kind,
         target_value=target_value,
@@ -522,7 +542,7 @@ def start_service(
         budget=budget,
         minutes=minutes,
         confirmed_owner=confirmed_owner or demo,
-        roe=engagement.get("roe"),
+        roe=roe,
         client_id=engagement.get("clientId"),
         engagement_id=engagement.get("id"),
         service_key=service_key,
@@ -721,6 +741,7 @@ def start_adhoc_scan(
     auth_section = auth_instruction(accounts)
     job_instruction = f"{instruction}\n\n{auth_section}" if auth_section else instruction
     demo = bool(engagement.get("demo")) if engagement is not None else False
+    roe = contract_gated_roe(data_root, client_id, roe, demo=demo)
     job = build_job(
         target_kind=target_kind,
         target_value=target_value,

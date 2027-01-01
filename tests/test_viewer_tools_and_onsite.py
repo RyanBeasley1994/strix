@@ -13,7 +13,14 @@ from typing import TYPE_CHECKING, Any
 
 import pytest
 
-from strix.interface.viewer import catalog, clients, engagements, tools_runner
+from strix.interface.viewer import catalog, clients, contracts, engagements, tools_runner
+
+
+def _sign(tmp_path: Path, client_id: str) -> None:
+    """A signed contract, required before any client scan launches."""
+    c = contracts.create_contract(tmp_path, client_id, {"inScope": {"domains": ["example.com"]}})
+    contracts.signed_pdf_path(tmp_path, client_id, c["id"]).write_bytes(b"%PDF")
+    contracts.mark_signed(tmp_path, client_id, c["id"])
 from strix.interface.viewer.server import serve
 
 
@@ -60,6 +67,7 @@ def test_new_services_and_delivery_fields() -> None:
 
 def test_requires_auth_services_need_attestation(tmp_path: Path) -> None:
     client = clients.create_client(tmp_path, "Acme")
+    _sign(tmp_path, client["id"])
     engagement = engagements.create_engagement(tmp_path, client["id"])
     with pytest.raises(ValueError, match="authorised"):
         engagements.start_service(
@@ -83,6 +91,7 @@ def test_requires_auth_services_need_attestation(tmp_path: Path) -> None:
 
 def test_onsite_scan_targets_the_artifacts_directory(tmp_path: Path) -> None:
     client = clients.create_client(tmp_path, "Acme")
+    _sign(tmp_path, client["id"])
     engagement = engagements.create_engagement(tmp_path, client["id"])
     # No upload needed up front: a local run captures into the directory.
     engagement = engagements.start_service(

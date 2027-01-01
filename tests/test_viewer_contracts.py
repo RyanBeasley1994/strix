@@ -8,7 +8,7 @@ from pathlib import Path
 
 import pytest
 
-from strix.interface.viewer import clients, contracts
+from strix.interface.viewer import clients, contracts, engagements
 
 
 def _client(data_root: Path) -> str:
@@ -93,6 +93,33 @@ def test_enforcement_roe_flattens_scope_and_carries_version(tmp_path: Path) -> N
     assert roe["testingHours"]["start"] == "09:00"
     assert roe["testingHours"]["timezone"] == "Europe/London"
     assert roe["contractId"] == contract["id"]
+    assert roe["contractVersion"] == 1
+
+
+def test_gate_blocks_client_scan_until_signed_then_supplies_scope(tmp_path: Path) -> None:
+    cid = _client(tmp_path)
+    # No signed contract: a client scan is refused outright.
+    with pytest.raises(ValueError, match="signed"):
+        engagements.contract_gated_roe(tmp_path, cid, None, demo=False)
+    # Demo/practice and unscoped runs (no client) are exempt and pass through.
+    assert engagements.contract_gated_roe(tmp_path, cid, {"x": 1}, demo=True) == {"x": 1}
+    assert engagements.contract_gated_roe(tmp_path, None, {"x": 1}, demo=False) == {"x": 1}
+
+    # An open (no fixed dates) signed contract, so the dates gate does not apply.
+    body = {
+        "inScope": {"domains": ["acme.test"]},
+        "outOfScope": {"systems": ["mail.acme.test"]},
+    }
+    contract = contracts.create_contract(tmp_path, cid, body)
+    contracts.signed_pdf_path(tmp_path, cid, contract["id"]).write_bytes(b"%PDF")
+    contracts.mark_signed(tmp_path, cid, contract["id"])
+    roe = engagements.contract_gated_roe(
+        tmp_path, cid, {"excludedHosts": ["agree.example"], "dataHandling": "keep UK"}, demo=False
+    )
+    assert "acme.test" in roe["inScope"]
+    # Excluded hosts from the agreement and the contract are combined.
+    assert "agree.example" in roe["excludedHosts"] and "mail.acme.test" in roe["excludedHosts"]
+    assert roe["dataHandling"] == "keep UK"
     assert roe["contractVersion"] == 1
 
 

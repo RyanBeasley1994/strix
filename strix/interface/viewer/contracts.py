@@ -428,6 +428,34 @@ def enforcement_roe(contract: dict[str, Any]) -> dict[str, Any]:
     return roe
 
 
+def active_signed(data_root: Path, client_id: str) -> dict[str, Any] | None:
+    """The client's current signed contract (highest version among signed), or
+    None. Whether it is in its dates/hours is a separate check (``signed_active``
+    here and the runner), so a signed-but-not-yet-started contract still counts as
+    the active one."""
+    signed = [c for c in list_contracts(data_root, client_id) if c.get("status") == "signed"]
+    if not signed:
+        return None
+    signed.sort(key=lambda c: (int(c.get("signedAt") or 0), int(c.get("version") or 0)))
+    return signed[-1]
+
+
+def merged_roe(agreement_roe: dict[str, Any] | None, contract: dict[str, Any]) -> dict[str, Any]:
+    """The RoE a job runs under: the contract's scope (in-scope allowlist, window,
+    hours, excluded systems) overlaid on the agreement's technique and
+    data-handling text. Excluded hosts from both are combined, not replaced."""
+    base = dict(agreement_roe or {})
+    over = enforcement_roe(contract)
+    excluded = list(
+        dict.fromkeys(
+            [*(base.get("excludedHosts") or []), *(over.get("excludedHosts") or [])]
+        )
+    )
+    base.update(over)
+    base["excludedHosts"] = excluded
+    return base
+
+
 def signed_active(contract: dict[str, Any] | None, *, now: float | None = None) -> tuple[bool, str]:
     """Whether a scan may start under this contract right now.
 
