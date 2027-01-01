@@ -304,6 +304,7 @@ def build_job(
     engagement_id: str | None = None,
     service_key: str | None = None,
     demo: bool = False,
+    scheduled_for: Any = None,
 ) -> dict[str, Any]:
     """Build a job dict in the exact shape coding-env's runner expects.
 
@@ -346,7 +347,19 @@ def build_job(
         # Lets the runner reach the one internal practice-target host. Only ever
         # set for a scan in the built-in demo pentest, never from user input.
         job["demo"] = True
+    when = _coerce_scheduled_for(scheduled_for)
+    if when is not None:
+        # The runner holds the job until this time, then launches it. A time in
+        # the past is ignored (runs immediately).
+        job["scheduledFor"] = when
     return job
+
+
+def _coerce_scheduled_for(value: Any) -> int | None:
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return None
+    when = int(value)
+    return when if when > int(time.time()) else None
 
 
 def write_job(data_root: Path, job: dict[str, Any]) -> str:
@@ -489,6 +502,7 @@ def start_service(
     confirmed_authorized: bool = False,
     accounts: Any = None,
     retest: bool = False,
+    scheduled_for: Any = None,
 ) -> dict[str, Any]:
     """Launch a scan for one service in an engagement and record it.
 
@@ -547,6 +561,7 @@ def start_service(
         engagement_id=engagement.get("id"),
         service_key=service_key,
         demo=demo,
+        scheduled_for=scheduled_for,
     )
     job_id = write_job(data_root, job)
     # Do not wait for the runner: refresh_scan_runs resolves the run name later.
@@ -566,6 +581,8 @@ def start_service(
     if isinstance(roe, dict) and roe.get("contractVersion") is not None:
         scan_run["contractVersion"] = roe.get("contractVersion")
         scan_run["contractId"] = roe.get("contractId")
+    if job.get("scheduledFor"):
+        scan_run["scheduledFor"] = job["scheduledFor"]
     engagement.setdefault("scanRuns", []).append(scan_run)
     save_engagement(data_root, engagement)
     return engagement
@@ -717,6 +734,7 @@ def start_adhoc_scan(
     client_id: str | None = None,
     engagement: dict[str, Any] | None = None,
     accounts: Any = None,
+    scheduled_for: Any = None,
 ) -> dict[str, Any]:
     """Launch a free-form "Ask" scan, optionally inside a pentest or for a client.
 
@@ -760,6 +778,7 @@ def start_adhoc_scan(
         engagement_id=engagement_id,
         service_key=ASK_SERVICE_KEY if engagement is not None else None,
         demo=demo,
+        scheduled_for=scheduled_for,
     )
     job_id = write_job(data_root, job)
     result: dict[str, Any] = {"job_id": job_id, "run_name": None, "clientId": client_id}
@@ -776,6 +795,7 @@ def start_adhoc_scan(
                 "target_value": str(target_value).strip(),
                 "instruction": str(instruction or ""),
                 "title": text[:MAX_TITLE] or "Ask",
+                **({"scheduledFor": job["scheduledFor"]} if job.get("scheduledFor") else {}),
             }
         )
         save_engagement(data_root, engagement)

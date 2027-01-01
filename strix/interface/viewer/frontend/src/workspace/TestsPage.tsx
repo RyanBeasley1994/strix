@@ -220,7 +220,10 @@ function ServiceRow({
                     onClick={() => r.run_name && onOpenRun?.(r.run_name)}
                     title={r.run_name ?? undefined}
                   >
-                    {r.target_value ?? r.job_id} · {r.state ?? "queued"}
+                    {r.target_value ?? r.job_id} ·{" "}
+                    {r.scheduledFor && !r.run_name && !r.state
+                      ? `scheduled ${new Date(r.scheduledFor * 1000).toLocaleString()}`
+                      : (r.state ?? "queued")}
                   </button>
                 ))}
             </div>
@@ -279,6 +282,7 @@ function StartModal({
   const [owner, setOwner] = useState(false);
   const [authorized, setAuthorized] = useState(false);
   const [accounts, setAccounts] = useState<TestAccount[]>([]);
+  const [schedule, setSchedule] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
@@ -294,6 +298,7 @@ function StartModal({
       confirmedOwner: owner,
       confirmedAuthorized: service.requiresAuth ? authorized : undefined,
       accounts: accountsPayload(accounts),
+      scheduledFor: toEpoch(schedule),
     });
     setBusy(false);
     if (res.ok) onStarted();
@@ -326,6 +331,9 @@ function StartModal({
           <p className="rounded-lg border border-line bg-raised/40 p-3 text-xs text-muted">{service.setup}</p>
         )}
         {kind === "url" && <AccountsField accounts={accounts} onChange={setAccounts} />}
+        <Field label="Schedule for later" hint="Optional. Leave blank to run now. The scan waits until this time, then launches.">
+          <TextInput type="datetime-local" value={schedule} onChange={(e) => setSchedule(e.target.value)} />
+        </Field>
         <Checkbox checked={owner} onChange={setOwner}>
           I confirm this target belongs to the client, and testing it is in scope.
         </Checkbox>
@@ -338,12 +346,19 @@ function StartModal({
         <div className="flex justify-end gap-2 pt-1">
           <Button onClick={onClose}>Cancel</Button>
           <Button variant="primary" onClick={() => void submit()} disabled={!ready || busy}>
-            {busy ? "Starting…" : "Start test"}
+            {busy ? "Starting…" : schedule ? "Schedule test" : "Start test"}
           </Button>
         </div>
       </div>
     </Modal>
   );
+}
+
+/** A datetime-local string to unix seconds, or undefined when blank/invalid. */
+function toEpoch(value: string): number | undefined {
+  if (!value) return undefined;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
 }
 
 function groupByStage(services: CatalogService[]): [string, CatalogService[]][] {

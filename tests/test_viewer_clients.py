@@ -245,6 +245,21 @@ def test_build_job_rejects_bad_mode_and_budget() -> None:
         engagements.build_job(target_kind="code", target_value="/x", mode="quick", budget=999)
 
 
+def test_build_job_scheduled_for_future_kept_past_ignored() -> None:
+    import time
+
+    future = int(time.time()) + 3600
+    job = engagements.build_job(
+        target_kind="code", target_value="/x", mode="quick", scheduled_for=future
+    )
+    assert job["scheduledFor"] == future
+    # A time already passed means run now (no scheduling).
+    past = engagements.build_job(
+        target_kind="code", target_value="/x", mode="quick", scheduled_for=1
+    )
+    assert "scheduledFor" not in past
+
+
 def test_write_job_lands_in_jobs_dir(tmp_path: Path) -> None:
     job = engagements.build_job(target_kind="code", target_value="/workspace/x", mode="quick")
     job_id = engagements.write_job(tmp_path, job)

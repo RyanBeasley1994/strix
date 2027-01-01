@@ -120,6 +120,7 @@ function AgentRunner({
   const [mode, setMode] = useState("standard");
   const [owner, setOwner] = useState(false);
   const [accounts, setAccounts] = useState<TestAccount[]>([]);
+  const [schedule, setSchedule] = useState("");
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const [queued, setQueued] = useState<string | null>(null);
@@ -140,6 +141,7 @@ function AgentRunner({
       mode,
       confirmedOwner: owner,
       accounts: accountsPayload(accounts),
+      scheduledFor: scheduleEpoch(schedule),
     });
     setBusy(false);
     if (!res.ok) {
@@ -195,6 +197,9 @@ function AgentRunner({
           </Select>
         </Field>
         {kind === "url" && <AccountsField accounts={accounts} onChange={setAccounts} />}
+        <Field label="Schedule for later" hint="Optional. Leave blank to run now.">
+          <TextInput type="datetime-local" value={schedule} onChange={(e) => setSchedule(e.target.value)} />
+        </Field>
         <Checkbox checked={owner} onChange={setOwner}>
           I confirm this target is in scope for this client and I&rsquo;m authorised to test it.
         </Checkbox>
@@ -207,12 +212,19 @@ function AgentRunner({
         <div className="flex justify-end gap-2 pt-1">
           <Button onClick={onClose}>Close</Button>
           <Button variant="primary" onClick={() => void run()} disabled={!ready || busy}>
-            {busy ? "Starting…" : "Start agent"}
+            {busy ? "Starting…" : schedule ? "Schedule agent" : "Start agent"}
           </Button>
         </div>
       </div>
     </Modal>
   );
+}
+
+/** A datetime-local string to unix seconds, or undefined when blank/invalid. */
+function scheduleEpoch(value: string): number | undefined {
+  if (!value) return undefined;
+  const ms = new Date(value).getTime();
+  return Number.isFinite(ms) ? Math.floor(ms / 1000) : undefined;
 }
 
 function ToolRunner({

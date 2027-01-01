@@ -448,6 +448,9 @@ export interface ScanRun {
   /** Set on "ask" runs. */
   title?: string;
   instruction?: string;
+  /** Unix seconds: a scan queued to launch at this time, not yet started. */
+  scheduledFor?: number;
+  contractVersion?: number;
 }
 
 export interface ChecklistItem {
