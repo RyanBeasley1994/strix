@@ -60,6 +60,14 @@ def test_new_services_and_delivery_fields() -> None:
     assert physical["kind"] == "checklist" and physical["requiresAuth"] is True
     assert len(catalog.seed_checklist("physical_social")) == 5
 
+    # WSTG coverage checklist: the 12 OWASP WSTG v4.2 categories.
+    wstg = catalog.service("wstg_coverage")
+    assert wstg.kind == "checklist" and wstg.stage == "Methodology"
+    seeded = catalog.seed_checklist("wstg_coverage")
+    assert len(seeded) == 12
+    assert all(it["status"] == "not_checked" for it in seeded)
+    assert any("WSTG-ATHN" in it["hint"] or "Authentication" in it["label"] for it in seeded)
+
     # Remote services carry no delivery/requiresAuth noise.
     health = catalog.service("health_check").to_dict()
     assert "delivery" not in health and "requiresAuth" not in health

@@ -260,6 +260,18 @@ def test_build_job_scheduled_for_future_kept_past_ignored() -> None:
     assert "scheduledFor" not in past
 
 
+def test_with_defaults_backfills_missing_checklists() -> None:
+    # An engagement created before WSTG coverage existed has no such checklist;
+    # loading it seeds one so the card is usable, not empty.
+    old = {"id": "e1", "checklists": {}}
+    engagements.with_defaults(old)
+    assert len(old["checklists"]["wstg_coverage"]) == 12
+    # An existing, partly-filled checklist is left untouched.
+    kept = {"id": "e2", "checklists": {"wstg_coverage": [{"label": "x", "status": "pass", "note": "done"}]}}
+    engagements.with_defaults(kept)
+    assert kept["checklists"]["wstg_coverage"] == [{"label": "x", "status": "pass", "note": "done"}]
+
+
 def test_write_job_lands_in_jobs_dir(tmp_path: Path) -> None:
     job = engagements.build_job(target_kind="code", target_value="/workspace/x", mode="quick")
     job_id = engagements.write_job(tmp_path, job)

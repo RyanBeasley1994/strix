@@ -132,7 +132,13 @@ def with_defaults(record: dict[str, Any]) -> dict[str, Any]:
     record.setdefault("name", default_name(record.get("createdAt")))
     record.setdefault("status", "open")
     record.setdefault("scanRuns", [])
-    record.setdefault("checklists", {})
+    checklists = record.setdefault("checklists", {})
+    # Seed any checklist service the record predates (e.g. WSTG coverage added
+    # after this engagement was created), so its card is usable, not empty.
+    if isinstance(checklists, dict):
+        for svc in catalog.engagement_services():
+            if svc.kind == "checklist" and not checklists.get(svc.key):
+                checklists[svc.key] = catalog.seed_checklist(svc.key)
     record.setdefault("hardeningItems", [])
     record.setdefault("reviews", {})
     record.setdefault("retestDone", False)

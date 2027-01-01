@@ -416,6 +416,68 @@ _SERVICES: tuple[Service, ...] = (
             ),
         ),
     ),
+    Service(
+        key="wstg_coverage",
+        label="WSTG coverage",
+        description=(
+            "Methodology checklist tracking coverage against the OWASP Web "
+            "Security Testing Guide (WSTG v4.2). Mark each category as you work it "
+            "so the report shows exactly what was and wasn't tested."
+        ),
+        kind="checklist",
+        stage="Methodology",
+        delivery="remote",
+        checklist_seed=(
+            ChecklistItem(
+                label="Information gathering (WSTG-INFO)",
+                hint="Fingerprint server/framework, map the app, find entry points, leaked info via search engines and metafiles.",
+            ),
+            ChecklistItem(
+                label="Configuration & deployment (WSTG-CONF)",
+                hint="TLS config, allowed HTTP methods, security headers, exposed admin interfaces, old/backup files, cloud storage.",
+            ),
+            ChecklistItem(
+                label="Identity management (WSTG-IDNT)",
+                hint="Role definitions, registration/provisioning, account enumeration, weak username policy.",
+            ),
+            ChecklistItem(
+                label="Authentication (WSTG-ATHN)",
+                hint="Credentials over TLS, default creds, lockout, bypass, password reset/change, MFA, remember-me.",
+            ),
+            ChecklistItem(
+                label="Authorization (WSTG-ATHZ)",
+                hint="Directory traversal, privilege escalation, insecure direct object references (IDOR), OAuth flaws.",
+            ),
+            ChecklistItem(
+                label="Session management (WSTG-SESS)",
+                hint="Cookie attributes, session fixation, CSRF, logout/timeout, session puzzling, JWT handling.",
+            ),
+            ChecklistItem(
+                label="Input validation (WSTG-INPV)",
+                hint="Reflected/stored XSS, SQL and other injection, SSTI, SSRF, host/header injection, HTTP smuggling.",
+            ),
+            ChecklistItem(
+                label="Error handling (WSTG-ERRH)",
+                hint="Verbose errors, stack traces and error codes that leak internal detail.",
+            ),
+            ChecklistItem(
+                label="Weak cryptography (WSTG-CRYP)",
+                hint="Weak TLS, padding oracle, sensitive data sent in clear, weak/rolled-your-own encryption.",
+            ),
+            ChecklistItem(
+                label="Business logic (WSTG-BUSL)",
+                hint="Logic bypasses, request forgery/tampering, malicious file upload, process-timing and workflow abuse.",
+            ),
+            ChecklistItem(
+                label="Client-side (WSTG-CLNT)",
+                hint="DOM XSS, JS/CSS injection, clickjacking, CORS misconfig, postMessage, WebSockets, open redirect.",
+            ),
+            ChecklistItem(
+                label="API testing (WSTG-APIT)",
+                hint="REST and GraphQL specifics: auth, object-level authorization, rate limits, mass assignment.",
+            ),
+        ),
+    ),
 )
 
 _SERVICE_BY_KEY: dict[str, Service] = {s.key: s for s in _SERVICES}
