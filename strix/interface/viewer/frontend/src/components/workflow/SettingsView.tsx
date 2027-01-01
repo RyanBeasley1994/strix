@@ -11,7 +11,7 @@ import {
 } from "@/data/serverSource";
 import { Card, ErrorNote, Field, PrimaryButton, SectionTitle, Select, TextInput, parseNum } from "./common";
 
-export function SettingsView() {
+export function SettingsView({ onBrandingSaved }: { onBrandingSaved?: () => void } = {}) {
   const [active, setActive] = useState(0);
   return (
     <div className="space-y-6">
@@ -19,12 +19,12 @@ export function SettingsView() {
         <SettingsIcon className="h-5 w-5 text-[#888]" aria-hidden="true" />
         <h1 className="text-2xl font-semibold text-white">Settings</h1>
       </div>
-      <Sections labels={["Model", "Report branding"]} active={active} onChange={setActive} />
+      <Sections labels={["Model", "Branding"]} active={active} onChange={setActive} />
       <div hidden={active !== 0}>
         <ModelSettings />
       </div>
       <div hidden={active !== 1}>
-        <BrandingSettings />
+        <BrandingSettings onSaved={onBrandingSaved} />
       </div>
     </div>
   );
@@ -149,7 +149,7 @@ function ModelSettings() {
   );
 }
 
-function BrandingSettings() {
+function BrandingSettings({ onSaved }: { onSaved?: () => void }) {
   const [branding, setBranding] = useState<Branding | null>(null);
   const [brandName, setBrandName] = useState("");
   const [preparedBy, setPreparedBy] = useState("");
@@ -203,6 +203,7 @@ function BrandingSettings() {
       setPassword("");
       setLogoBase64(null);
       setSaved(true);
+      onSaved?.();
     } else {
       setError(res.error);
     }
@@ -210,12 +211,13 @@ function BrandingSettings() {
 
   return (
     <Card>
-      <SectionTitle sub="Shown on report covers. The protection password locks reports against editing.">
-        Report branding
+      <SectionTitle sub="The brand name and logo appear in the sidebar and browser tab, and on report covers. The protection password locks reports against editing.">
+        Branding
       </SectionTitle>
       <div className="space-y-4">
         <div className="grid gap-3 sm:grid-cols-2">
-          <Field label="Brand / company name">
+          <Field label="App / company name" hint="Shown in the sidebar and tab.">
+
             <TextInput value={brandName} onChange={(e) => setBrandName(e.target.value)} />
           </Field>
           <Field label="Prepared by">

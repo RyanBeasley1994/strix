@@ -15,6 +15,8 @@ interface WorkspaceProps {
   onNav: (view: View) => void;
   brandName: string;
   brandHasLogo: boolean;
+  logoSrc: string;
+  onBrandingSaved: () => void;
   email: string | null;
   onForget: () => void;
   onOpenRun: (name: string) => void;
@@ -31,6 +33,8 @@ export function Workspace({
   onNav,
   brandName,
   brandHasLogo,
+  logoSrc,
+  onBrandingSaved,
   email,
   onForget,
   onOpenRun,
@@ -64,6 +68,7 @@ export function Workspace({
         onNav={onNav}
         brandName={brandName}
         brandHasLogo={brandHasLogo}
+        logoSrc={logoSrc}
         email={email}
         onForget={onForget}
       />
@@ -74,7 +79,7 @@ export function Workspace({
           </div>
         ) : view === "settings" ? (
           <div className="mx-auto max-w-3xl px-4 py-5 sm:px-8 sm:py-7">
-            <SettingsView />
+            <SettingsView onBrandingSaved={onBrandingSaved} />
           </div>
         ) : parts[1] ? (
           <ClientHome key={parts[1]} clientId={parts[1]} />
@@ -97,6 +102,7 @@ function TopRail({
   onNav,
   brandName,
   brandHasLogo,
+  logoSrc,
   email,
   onForget,
 }: {
@@ -104,6 +110,7 @@ function TopRail({
   onNav: (view: View) => void;
   brandName: string;
   brandHasLogo: boolean;
+  logoSrc: string;
   email: string | null;
   onForget: () => void;
 }) {
@@ -117,7 +124,7 @@ function TopRail({
       <div className="flex items-center gap-2.5 px-5 py-4">
         <span className="flex h-7 w-7 flex-shrink-0 items-center justify-center overflow-hidden rounded-lg bg-act text-xs font-bold text-canvas">
           {brandHasLogo ? (
-            <img src="/api/settings/logo" alt="" className="h-full w-full object-cover" />
+            <img src={logoSrc} alt="" className="h-full w-full object-cover" />
           ) : (
             (brandName.trim()[0] ?? "S").toUpperCase()
           )}

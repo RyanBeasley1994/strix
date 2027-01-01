@@ -94,17 +94,29 @@ export default function App() {
   // neutral label. `brandHasLogo` decides whether to show the uploaded mark.
   const [brandName, setBrandName] = useState(DEFAULT_BRAND);
   const [brandHasLogo, setBrandHasLogo] = useState(false);
+  // Bumped on each branding save so the logo <img> re-requests (cache-bust).
+  const [logoVersion, setLogoVersion] = useState(0);
+  const logoSrc = brandHasLogo ? `/api/settings/logo?v=${logoVersion}` : "./logo.png";
+
+  // Re-read branding so the sidebar name + logo update live after the operator
+  // saves them in Settings, with no page reload. Logo src is cache-busted so a
+  // replaced image is picked up.
+  const refreshBranding = useCallback(async () => {
+    try {
+      const b = await fetchBranding();
+      const name = b.brandName.trim() || DEFAULT_BRAND;
+      setBrandName(name);
+      setBrandHasLogo(b.hasLogo);
+      setLogoVersion(Date.now());
+      document.title = name;
+    } catch {
+      /* branding is best-effort; the neutral default stays */
+    }
+  }, []);
 
   useEffect(() => {
-    fetchBranding()
-      .then((b) => {
-        const name = b.brandName.trim() || DEFAULT_BRAND;
-        setBrandName(name);
-        setBrandHasLogo(b.hasLogo);
-        document.title = name;
-      })
-      .catch(() => undefined);
-  }, []);
+    void refreshBranding();
+  }, [refreshBranding]);
 
   const refreshAuth = useCallback(async () => {
     try {
@@ -324,6 +336,8 @@ export default function App() {
         onNav={userSetView}
         brandName={brandName}
         brandHasLogo={brandHasLogo}
+        logoSrc={logoSrc}
+        onBrandingSaved={() => void refreshBranding()}
         email={auth?.email ?? null}
         onForget={() => void onForget()}
         onOpenRun={openRunFromWorkflow}
@@ -356,7 +370,7 @@ export default function App() {
           <div className="max-w-[88rem] mx-auto px-3 sm:px-6 py-4 flex items-center gap-1.5">
             <div className="flex items-center gap-1.5 opacity-90 lg:hidden">
               <img
-                src={brandHasLogo ? "/api/settings/logo" : "./logo.png"}
+                src={logoSrc}
                 alt={brandName}
                 className="w-10 h-8 object-cover"
               />
