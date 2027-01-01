@@ -78,8 +78,9 @@ def test_branding_round_trip_and_masks(tmp_path: Path) -> None:
 
 
 def test_branding_logo_size_capped(tmp_path: Path) -> None:
-    too_big = base64.b64encode(b"\x89PNG" + b"0" * (512 * 1024 + 1)).decode()
-    with pytest.raises(settings.SettingsError, match="512"):
+    # The cap is 2 MB, matching the settings code and the upload UI's "≤2 MB".
+    too_big = base64.b64encode(b"\x89PNG" + b"0" * (2 * 1024 * 1024 + 1)).decode()
+    with pytest.raises(settings.SettingsError, match="2 MB"):
         settings.save_branding(tmp_path, {"logoBase64": too_big})
 
 
