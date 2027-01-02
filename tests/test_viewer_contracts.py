@@ -105,6 +105,14 @@ def test_gate_blocks_client_scan_until_signed_then_supplies_scope(tmp_path: Path
     assert engagements.contract_gated_roe(tmp_path, cid, {"x": 1}, demo=True) == {"x": 1}
     assert engagements.contract_gated_roe(tmp_path, None, {"x": 1}, demo=False) == {"x": 1}
 
+    # A client marked internal (own infrastructure) is exempt: no contract needed,
+    # base RoE passes straight through. Clearing the flag restores the gate.
+    clients.set_internal(tmp_path, cid, True)
+    assert engagements.contract_gated_roe(tmp_path, cid, {"x": 1}, demo=False) == {"x": 1}
+    clients.set_internal(tmp_path, cid, False)
+    with pytest.raises(ValueError, match="signed"):
+        engagements.contract_gated_roe(tmp_path, cid, None, demo=False)
+
     # An open (no fixed dates) signed contract, so the dates gate does not apply.
     body = {
         "inScope": {"domains": ["acme.test"]},

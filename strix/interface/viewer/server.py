@@ -1017,6 +1017,18 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                 )
                 self._send_json(HTTPStatus.OK, {"ok": True, "agreementFile": meta})
                 return
+            if action == ["internal"]:
+                internal = body.get("internal") is True
+                clients.set_internal(data_root, client_id, internal)
+                audit.record_for_client(
+                    data_root,
+                    client_id,
+                    "Marked as internal (own infrastructure); contract not required"
+                    if internal
+                    else "Internal flag cleared; a signed contract is required again",
+                )
+                self._send_json(HTTPStatus.OK, {"ok": True, "internal": internal})
+                return
             if action and action[0] == "contracts":
                 self._contract_action(data_root, client_id, action[1:], body)
                 return

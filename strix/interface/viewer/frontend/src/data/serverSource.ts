@@ -414,6 +414,8 @@ export interface Client {
   id: string;
   name: string;
   createdAt: number;
+  /** Own infrastructure: pentests skip the signed-contract requirement. */
+  internal?: boolean;
   engagementCount?: number;
   activeEngagement?: { id: string; name: string } | null;
   openFindings?: RunSeverityCounts;
@@ -597,6 +599,14 @@ export async function fetchClient(id: string): Promise<ClientDetail> {
 
 export async function createClient(name: string): Promise<ApiResult<{ client: Client }>> {
   return okPost("/api/clients", { name });
+}
+
+/** Mark a client as your own infrastructure (pentests skip the signed-contract gate). */
+export async function setClientInternal(
+  clientId: string,
+  internal: boolean
+): Promise<ApiResult<{ internal: boolean }>> {
+  return okPost(`/api/clients/${encodeURIComponent(clientId)}/internal`, { internal });
 }
 
 /** Create (or reuse) the built-in Juice Shop demo client + black-box pentest. */

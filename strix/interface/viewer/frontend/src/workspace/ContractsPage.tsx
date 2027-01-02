@@ -5,6 +5,7 @@ import {
   createContract,
   fetchClient,
   newContractVersion,
+  setClientInternal,
   setContractStatus,
   updateContractDraft,
   uploadSignedContract,
@@ -74,6 +75,7 @@ export function ContractsPage({ clientId, engagementId }: { clientId: string; en
       clientId={clientId}
       engagementId={engagementId}
       contracts={data.contracts ?? []}
+      internal={data.client.internal === true}
       onNew={() => setEditing("new")}
       onEdit={(c) => setEditing(c)}
       onChanged={reload}
@@ -81,10 +83,46 @@ export function ContractsPage({ clientId, engagementId }: { clientId: string; en
   );
 }
 
+function InternalToggle({
+  clientId,
+  internal,
+  onChanged,
+}: {
+  clientId: string;
+  internal: boolean;
+  onChanged: () => void;
+}) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState<string | null>(null);
+
+  const toggle = async (next: boolean) => {
+    setBusy(true);
+    setErr(null);
+    const res = await setClientInternal(clientId, next);
+    setBusy(false);
+    if (res.ok) onChanged();
+    else setErr(res.error);
+  };
+
+  return (
+    <Panel>
+      <Checkbox checked={internal} onChange={(v) => !busy && void toggle(v)}>
+        Internal client — our own infrastructure (no client contract required)
+      </Checkbox>
+      <p className="mt-1.5 pl-6 text-xs text-faint">
+        Turn on only for targets you own or are authorised to test. Scans then run without a signed
+        contract, but scope and the other testing rules still apply, and the change is audited.
+      </p>
+      {err && <ErrorNote message={err} />}
+    </Panel>
+  );
+}
+
 function ContractList({
   clientId,
   engagementId,
   contracts,
+  internal,
   onNew,
   onEdit,
   onChanged,
@@ -92,6 +130,7 @@ function ContractList({
   clientId: string;
   engagementId: string;
   contracts: Contract[];
+  internal: boolean;
   onNew: () => void;
   onEdit: (c: Contract) => void;
   onChanged: () => void;
@@ -106,10 +145,19 @@ function ContractList({
         actions={<Button variant="primary" onClick={onNew}>New contract</Button>}
       />
 
-      {!hasSigned && (
-        <div className="mb-4 rounded-xl border border-amber-400/20 bg-amber-400/5 px-4 py-3 text-sm text-amber-200">
-          No signed contract yet. Client scans are blocked until a contract is signed and uploaded.
+      <InternalToggle clientId={clientId} internal={internal} onChanged={onChanged} />
+
+      {internal ? (
+        <div className="mb-4 rounded-xl border border-sky-400/20 bg-sky-400/5 px-4 py-3 text-sm text-sky-200">
+          Internal client (your own infrastructure). Scans run without a signed contract; scope and the
+          other testing rules still apply.
         </div>
+      ) : (
+        !hasSigned && (
+          <div className="mb-4 rounded-xl border border-amber-400/20 bg-amber-400/5 px-4 py-3 text-sm text-amber-200">
+            No signed contract yet. Client scans are blocked until a contract is signed and uploaded.
+          </div>
+        )
       )}
 
       {contracts.length === 0 ? (

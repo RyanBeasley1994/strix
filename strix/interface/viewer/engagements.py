@@ -484,9 +484,14 @@ def contract_gated_roe(
     A client scan only launches under a signed contract, inside its dates and
     hours; the contract's scope is overlaid on the agreement's RoE. The runner
     re-enforces all of this (window, hours, in-scope allowlist) as the authority.
-    Demo/practice runs and unscoped ad-hoc runs (no client) are exempt.
+    Demo/practice runs and unscoped ad-hoc runs (no client) are exempt, as are
+    clients marked internal (your own infrastructure: no third party to sign).
+    Scope and the other runner rules still apply in every case.
     """
     if demo or not client_id:
+        return base_roe
+    client = clients.get_client(data_root, client_id)
+    if isinstance(client, dict) and client.get("internal") is True:
         return base_roe
     contract = contracts.active_signed(data_root, client_id)
     ok, reason = contracts.signed_active(contract)

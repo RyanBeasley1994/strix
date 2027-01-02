@@ -150,6 +150,23 @@ def get_client(data_root: Path, client_id: str) -> dict[str, Any] | None:
     return record if isinstance(record, dict) else None
 
 
+def set_internal(data_root: Path, client_id: str, internal: bool) -> dict[str, Any]:
+    """Mark a client as your own infrastructure (or unmark it).
+
+    An internal client's pentests skip the signed-contract requirement -- there
+    is no third party to sign -- while scope and the other runner rules still
+    apply. The operator is attesting they own, or are authorised to test, every
+    target. The choice is recorded on the client and audited by the caller.
+    """
+    record = get_client(data_root, client_id)
+    if record is None:
+        raise AgreementError("unknown client")
+    record["internal"] = bool(internal)
+    record["internalUpdatedAt"] = int(time.time())
+    _write_json(client_record_path(data_root, client_id), record)
+    return record
+
+
 # --------------------------------------------------------------------------- #
 # Agreement (rules of engagement)
 # --------------------------------------------------------------------------- #
