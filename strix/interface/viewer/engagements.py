@@ -54,7 +54,7 @@ from typing import TYPE_CHECKING, Any
 
 from strix.core.paths import run_record_path
 from strix.interface.viewer import catalog, clients, contracts, tools_runner
-from strix.interface.viewer.transcript import read_vulnerabilities, severity_counts
+from strix.interface.viewer.transcript import read_coverage, read_vulnerabilities, severity_counts
 
 
 if TYPE_CHECKING:
@@ -1063,6 +1063,59 @@ def engagement_findings(engagement: dict[str, Any], base_dir: Path) -> list[dict
                 }
             )
     return out
+
+
+#: Coverage outcomes, in report order, each with a label and a pass/fail-style
+#: verdict the UI turns into a tick, cross or warning.
+COVERAGE_OUTCOMES: dict[str, dict[str, str]] = {
+    "reported": {"label": "Finding reported", "verdict": "fail"},
+    "no_issue_found": {"label": "No issue identified", "verdict": "pass"},
+    "ruled_out": {"label": "Ruled out", "verdict": "pass"},
+    "not_applicable": {"label": "Not applicable", "verdict": "na"},
+    "needs_follow_up": {"label": "Requires further review", "verdict": "followup"},
+}
+
+
+def engagement_coverage(engagement: dict[str, Any], base_dir: Path) -> dict[str, Any]:
+    """Every coverage entry across the pentest's scans: what each agent assessed
+    and how it closed. Returns the flattened ledger plus per-outcome counts, so
+    the dashboard can show the full list of what was tested with pass/fail ticks.
+    """
+    entries: list[dict[str, Any]] = []
+    counts: dict[str, int] = dict.fromkeys(COVERAGE_OUTCOMES, 0)
+    for scan in engagement.get("scanRuns", []):
+        if not isinstance(scan, dict):
+            continue
+        run_dir = safe_run_dir(base_dir, scan.get("run_name"))
+        if run_dir is None:
+            continue
+        run_name = run_dir.name
+        document = read_coverage(run_dir)
+        ledger = document.get("entries") if isinstance(document, dict) else None
+        if not isinstance(ledger, list):
+            continue
+        for index, entry in enumerate(ledger):
+            if not isinstance(entry, dict):
+                continue
+            outcome = str(entry.get("outcome", "")).lower().strip()
+            meta = COVERAGE_OUTCOMES.get(outcome, {"label": outcome or "Unknown", "verdict": "na"})
+            if outcome in counts:
+                counts[outcome] += 1
+            entries.append(
+                {
+                    "surface": entry.get("surface", ""),
+                    "riskArea": entry.get("risk_area", ""),
+                    "outcome": outcome,
+                    "outcomeLabel": entry.get("outcome_label") or meta["label"],
+                    "verdict": meta["verdict"],
+                    "evidence": entry.get("evidence", ""),
+                    "recordedBy": entry.get("recorded_by", ""),
+                    "runName": run_name,
+                    "serviceKey": scan.get("service_key"),
+                    "key": f"{run_name}:{index}",
+                }
+            )
+    return {"entries": entries, "counts": counts}
 
 
 def client_summary(

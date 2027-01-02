@@ -756,6 +756,11 @@ def _make_handler(state: _ViewerState) -> type[BaseHTTPRequestHandler]:
                     HTTPStatus.OK,
                     {"findings": engagements.engagement_findings(engagement, state.base_dir)},
                 )
+            elif tail == ["coverage"]:
+                self._send_json(
+                    HTTPStatus.OK,
+                    engagements.engagement_coverage(engagement, state.base_dir),
+                )
             elif tail == ["tools", "runs"]:
                 self._send_json(
                     HTTPStatus.OK,

@@ -741,6 +741,35 @@ export async function reviewService(
   return okPost(`/api/engagements/${encodeURIComponent(engagementId)}/services/review`, body);
 }
 
+/** How a tested surface closed, turned into a tick/cross/warning in the UI. */
+export type CoverageVerdict = "pass" | "fail" | "na" | "followup";
+
+/** One coverage entry: a surface the agent assessed and how it closed. */
+export interface CoverageEntry {
+  surface: string;
+  riskArea: string;
+  outcome: string;
+  outcomeLabel: string;
+  verdict: CoverageVerdict;
+  evidence: string;
+  recordedBy: string;
+  runName: string;
+  serviceKey: string | null;
+  key: string;
+}
+
+export interface PentestCoverage {
+  entries: CoverageEntry[];
+  counts: Record<string, number>;
+}
+
+export async function fetchPentestCoverage(engagementId: string): Promise<PentestCoverage> {
+  const obj = (await getJson(
+    `/api/engagements/${encodeURIComponent(engagementId)}/coverage`
+  )) as Partial<PentestCoverage>;
+  return { entries: obj.entries ?? [], counts: obj.counts ?? {} };
+}
+
 export type AuditKind = "tool" | "message" | "approval" | "operator";
 
 export interface AuditEntry {

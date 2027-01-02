@@ -83,6 +83,13 @@ def read_vulnerabilities(run_dir: Path) -> list[Any]:
     return data if isinstance(data, list) else []
 
 
+def read_coverage(run_dir: Path) -> dict[str, Any]:
+    """The ``coverage.json`` document (the negative space: every surface the
+    agents assessed and how each one closed). Empty dict until a scan writes it."""
+    data = _load_json(run_dir / "coverage.json", default={})
+    return data if isinstance(data, dict) else {}
+
+
 def read_report_markdown(run_dir: Path) -> str:
     """The executive report markdown (empty until a scan writes it)."""
     report_path = run_dir / "penetration_test_report.md"
@@ -102,6 +109,7 @@ def _load_json(path: Path, *, default: Any) -> Any:
 __all__ = [
     "build_run_state",
     "primary_target",
+    "read_coverage",
     "read_report_markdown",
     "read_run_summary",
     "read_vulnerabilities",

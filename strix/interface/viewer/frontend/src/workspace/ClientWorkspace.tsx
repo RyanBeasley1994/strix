@@ -6,6 +6,7 @@ import {
   FlaskConical,
   Hammer,
   ListChecks,
+  ShieldHalf,
   Network,
   ScrollText,
   ShieldCheck,
@@ -20,6 +21,7 @@ import { AgentsPage } from "./AgentsPage";
 import { AskPage } from "./AskPage";
 import { AuditPage } from "./AuditPage";
 import { FindingsPage } from "./FindingsPage";
+import { CoveragePage } from "./CoveragePage";
 import { FixesPage } from "./FixesPage";
 import { ReportsPage } from "./ReportsPage";
 import { ContractsPage } from "./ContractsPage";
@@ -66,6 +68,7 @@ const NAV_GROUPS: { heading: string; items: NavItem[] }[] = [
     heading: "Results",
     items: [
       { page: "findings", label: "Findings", icon: <ClipboardList className="h-4 w-4" /> },
+      { page: "coverage", label: "Coverage", icon: <ShieldHalf className="h-4 w-4" /> },
       { page: "fixes", label: "Fixes & retests", icon: <Hammer className="h-4 w-4" /> },
       { page: "reports", label: "Reports", icon: <FileText className="h-4 w-4" /> },
     ],
@@ -223,6 +226,8 @@ function PageBody({
       return <AgentsPage clientId={clientId} engagementId={eid} onOpenRun={onOpenRun} />;
     case "findings":
       return <FindingsPage clientId={clientId} engagementId={eid} />;
+    case "coverage":
+      return <CoveragePage clientId={clientId} engagementId={eid} />;
     case "fixes":
       return <FixesPage clientId={clientId} engagementId={eid} />;
     case "reports":
